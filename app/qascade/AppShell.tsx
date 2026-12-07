@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useState, type MouseEventHandler, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -204,7 +204,7 @@ function UserMenu({ onHelp }: { onHelp: () => void }) {
           <DropdownMenuContent side={isMobile ? "bottom" : "right"} align="end" sideOffset={4} className="min-w-56 rounded-lg">
             <DropdownMenuLabel className="font-normal"><div className="truncate font-medium">{name}</div>{user?.email && <div className="truncate text-xs text-muted-foreground">{user.email}</div>}</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? <Moon /> : <Sun />}{theme === "light" ? "Dark theme" : "Light theme"}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={(event) => setTheme(theme === "light" ? "dark" : "light", event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined)}>{theme === "light" ? <Moon /> : <Sun />}{theme === "light" ? "Dark theme" : "Light theme"}</DropdownMenuItem>
             <DropdownMenuItem asChild><Link href="/settings"><Settings />Settings</Link></DropdownMenuItem>
             <DropdownMenuItem onSelect={onHelp}><CircleHelp />About this workspace</DropdownMenuItem>
             {user && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={() => void signOut()}><LogOut />Sign out</DropdownMenuItem></>}
@@ -237,7 +237,7 @@ function AppHeader({ onSearch, onHelp }: { onSearch: () => void; onHelp: () => v
   const { refresh } = useWorkspace();
   const { theme, setTheme } = useAppearance();
   const [refreshing, setRefreshing] = useState(false);
-  const iconButton = (label: string, icon: ReactNode, onClick: () => void, extra?: string) => (
+  const iconButton = (label: string, icon: ReactNode, onClick: MouseEventHandler<HTMLButtonElement>, extra?: string) => (
     <Tooltip>
       <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} className={extra}>{icon}</Button></TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -269,7 +269,7 @@ function AppHeader({ onSearch, onHelp }: { onSearch: () => void; onHelp: () => v
       </Button>
       {iconButton("Search runs and pages", <Search />, onSearch, "md:hidden")}
       {iconButton("Refresh workspace", <RefreshCw className={cn(refreshing && "animate-spin")} />, async () => { setRefreshing(true); try { await refresh(); } finally { setRefreshing(false); } })}
-      {iconButton(theme === "light" ? "Switch to dark theme" : "Switch to light theme", theme === "light" ? <Moon /> : <Sun />, () => setTheme(theme === "light" ? "dark" : "light"))}
+      {iconButton(theme === "light" ? "Switch to dark theme" : "Switch to light theme", theme === "light" ? <Moon /> : <Sun />, (event) => setTheme(theme === "light" ? "dark" : "light", event.currentTarget))}
       {iconButton("About this workspace", <CircleHelp />, onHelp, "hidden sm:inline-flex")}
     </header>
   );

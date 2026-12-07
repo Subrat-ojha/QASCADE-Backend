@@ -61,7 +61,7 @@ export default function Settings() {
                   {(["light", "dark"] as const).map((value) => {
                     const selected = theme === value;
                     return (
-                      <button key={value} type="button" role="radio" aria-checked={selected} onClick={() => setTheme(value)} className={cn("rounded-xl border p-3 text-left transition-all outline-none hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50", selected && "border-primary ring-[3px] ring-primary/20")}>
+                      <button key={value} type="button" role="radio" aria-checked={selected} onClick={(event) => setTheme(value, event.currentTarget)} className={cn("rounded-xl border p-3 text-left transition-all outline-none hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50", selected && "border-primary ring-[3px] ring-primary/20")}>
                         <ThemePreview dark={value === "dark"} />
                         <div className="mt-3 flex items-center gap-2">
                           {value === "light" ? <Sun className="size-4 text-muted-foreground" /> : <Moon className="size-4 text-muted-foreground" />}

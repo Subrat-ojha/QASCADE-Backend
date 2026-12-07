@@ -72,3 +72,19 @@
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Native theme snapshots; only the new palette is revealed through the ink mask. */
+html.ink-transition::view-transition { pointer-events: none; }
+html.ink-transition::view-transition-old(root),
+html.ink-transition::view-transition-new(root) {
+  animation: ink-hold 1.3s linear both;
+  mix-blend-mode: normal;
+}
+html.ink-transition::view-transition-old(root) { z-index: 1; }
+html.ink-transition::view-transition-new(root) {
+  z-index: 2;
+  mask-image: var(--ink-mask);
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+}
+@keyframes ink-hold { from { opacity: 1; } to { opacity: 1; } }
