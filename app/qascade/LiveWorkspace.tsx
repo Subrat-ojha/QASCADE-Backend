@@ -3,17 +3,24 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Bug, Layers, Radar, Square } from "lucide-react";
+import { ArrowRight, Bug, ChevronDown, Layers, Loader2, Radar, RotateCcw, Square } from "lucide-react";
+import { cn } from "cn";
 import { stopRun, useSession, useWorkspace } from "./data";
-import { countCases, findingHref, runTitle, targetLabel } from "./format";
+import { countCases, findingHref, runTitle } from "./format";
 import RunMedia from "./RunMedia";
 import SessionLog from "./SessionLog";
+import GuidanceBox from "./GuidanceBox";
 import { AiIcon } from "./components/ui/AiIcon";
 import { SeverityBadge, StatusBadge } from "./components/ui/Badge";
-import { Button } from "./components/ui/Button";
-import { EmptyState, ProgressBar, Select } from "./components/ui/Primitives";
-import { Modal } from "./components/ui/Overlay";
+import { EmptyState, ProgressBar } from "./components/ui/Primitives";
 import { ErrorState, LoadingState } from "./components/ui/Feedback";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export default function LiveWorkspace() {
   const router = useRouter();
@@ -45,6 +52,8 @@ export default function LiveWorkspace() {
   const child = useSession(worker && worker.status !== "queued" ? worker.id : null);
   const media = workers ? child.session : run;
   const [stopOpen, setStopOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [findingsOpen, setFindingsOpen] = useState(true);
   const [stopState, setStopState] = useState<{ id: string; phase: "requesting" | "cleanup"; error?: string } | null>(null);
 
   async function stop() {
@@ -63,24 +72,107 @@ export default function LiveWorkspace() {
   }
 
   if (requested.error || parent.error) return <div className="p-6"><ErrorState message={requested.error ?? parent.error ?? "The session could not be loaded."} onRetry={() => { void requested.refresh(); void parent.refresh(); }} /></div>;
-  if (!run) return <div className="h-full min-h-[480px] flex items-center justify-center p-6"><div className="card max-w-md w-full">{requested.loading || parent.loading || workspace.loading ? <LoadingState label="Loading workspace…" /> : workspace.error ? <ErrorState message={workspace.error} onRetry={workspace.refresh} /> : <EmptyState icon={Radar} title="No exploration selected" body="Start a browser exploration or open a session from your history." action={<Button variant="ai" onClick={() => router.push("/exploration")}>New exploration</Button>} />}</div></div>;
+  if (!run) return (
+    <div className="flex h-full min-h-[480px] items-center justify-center p-6">
+      <div className="w-full max-w-md rounded-xl border bg-card shadow-xs">
+        {requested.loading || parent.loading || workspace.loading ? <LoadingState label="Loading workspace…" />
+          : workspace.error ? <div className="p-4"><ErrorState message={workspace.error} onRetry={workspace.refresh} /></div>
+          : <EmptyState icon={Radar} title="No test run selected" body="Start a test run or open one from your history." action={<Button asChild><Link href="/exploration">New test run</Link></Button>} />}
+      </div>
+    </div>
+  );
 
   const counts = countCases(run);
   const resolved = counts ? counts.passed + counts.failed + counts.blocked + counts.not_applicable : 0;
   const stopping = stopState?.id === run.id && !stopState.error && run.status === "running";
+  const activeCount = workers?.filter((item) => item.status === "running").length ?? 0;
 
-  return <div className="h-full flex flex-col min-h-0">
-    <div className="relative z-10 shrink-0 min-h-12 border-b border-line bg-surface px-4 py-2 flex flex-wrap items-center gap-3"><AiIcon className="size-5 text-ai-600" /><span className="text-[13px] font-semibold text-ink-900 truncate max-w-[220px]">{runTitle(run.prompt)}</span><StatusBadge status={run.status} /><div className="flex-1 min-w-[140px] max-w-sm flex items-center gap-3">{counts ? <><ProgressBar value={counts.total ? resolved / counts.total * 100 : 0} tone="ai" className="flex-1" /><span className="text-2xs text-ink-500 tabular-nums whitespace-nowrap">{resolved}/{counts.total} cases resolved</span></> : <span className="text-2xs text-ink-500">Legacy case tracking unknown</span>}</div><span className="text-2xs text-ink-500" title="The planner chooses the number of workers from the brief; this is not a fixed count.">{workers ? `${workers.filter((item) => item.status === "running").length} active / ${workers.length} planned workers` : "Recorded session"}</span><div className="flex items-center gap-2 ml-auto"><Button size="sm" onClick={() => router.push(`/exploration?from=${encodeURIComponent(run.id)}`)}>Reuse brief</Button>{run.status === "running" && <Button variant="danger" icon={Square} loading={stopping} disabled={stopping} onClick={() => setStopOpen(true)}>{stopping ? "Stopping…" : "Stop"}</Button>}</div></div>
-    {stopState?.id === run.id && <div role="status" className={`px-4 py-2 text-xs border-b border-line ${stopState.error ? "text-red-600 bg-red-50" : "text-amber-700 bg-amber-50"}`}>{stopState.error ? <>{stopState.error} <button type="button" className="underline ml-2" onClick={stop}>Retry stop request</button></> : run.status === "running" ? stopState.phase === "requesting" ? "Sending stop request…" : "Stop requested. Workers are closing browsers and finalizing available evidence; the session is still running until cleanup finishes." : "Session ended. Available evidence and reported findings have been retained."}</div>}
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)] overflow-y-auto lg:overflow-hidden">
-        <section className="min-h-[480px] lg:min-h-0 flex flex-col border-r border-line bg-surface order-last lg:order-none"><SessionLog run={run} worker={worker} media={media} logsLoading={Boolean(worker && worker.status !== "queued" && child.loading)} counts={counts} onStopRequest={() => setStopOpen(true)} /></section>
-      <section className="min-h-0 flex flex-col"><div className="shrink-0 min-h-11 px-4 py-2 flex flex-wrap items-center gap-3 border-b border-line bg-surface"><Layers className="size-3.5 text-ink-500" />{workers?.length ? <><label className="sr-only" htmlFor="worker-selection">Select worker</label><Select id="worker-selection" className="min-w-0 max-w-sm flex-1" value={selectedWorkerId ?? ""} onChange={(event) => setSelection({ runId: run.id, workerId: event.target.value, follow: false })}>{workers.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.status}</option>)}</Select><label className="flex items-center gap-1.5 text-xs text-ink-500"><input type="checkbox" checked={follow} onChange={(event) => setSelection({ runId: run.id, workerId: selectedWorkerId ?? null, follow: event.target.checked })} />Follow active worker</label></> : <span className="text-xs text-ink-500">{workers ? "Worker plan pending" : run.workerName ?? "Recorded browser session"}</span>}<span className="ml-auto text-2xs text-ink-500">Target: {targetLabel(run.prompt)}</span></div>
-        <div className="flex-1 min-h-[420px] p-4 overflow-auto scroll-thin space-y-4">{worker && <div className="card p-3"><div className="flex gap-2 items-center"><span className="font-medium text-xs text-ink-900">{worker.name}</span><StatusBadge status={worker.status} /><span className="ml-auto text-2xs text-ink-500">{worker.testCases.length} cases · {worker.bugs} reported findings</span></div>{worker.scope && <p className="text-xs text-ink-500 mt-2 whitespace-pre-wrap">{worker.scope}</p>}{worker.summary && <p className="text-xs text-ink-500 mt-2 whitespace-pre-wrap">{worker.summary}</p>}</div>}
-          <div className="min-h-[360px] max-w-[1100px] mx-auto">{workers?.length === 0 ? <div className="card min-h-[360px] flex items-center justify-center"><EmptyState icon={Layers} title={run.status === "running" ? "Planning specialist workers" : "No workers were planned"} body="A browser preview is available only after a worker starts." /></div> : worker?.status === "queued" ? <div className="card min-h-[360px] flex items-center justify-center"><EmptyState icon={Radar} title="Worker queued" body="This worker is waiting for an execution slot. Its browser has not started." /></div> : child.error && workers ? <ErrorState message={child.error} onRetry={child.refresh} /> : media ? <RunMedia key={media.id} session={media} /> : <LoadingState label="Loading worker browser session…" />}</div>
-          <div className="card overflow-hidden"><div className="px-4 py-3 border-b border-line flex items-center gap-2"><Bug className="size-4 text-ink-500" /><h2 className="text-[13px] font-semibold text-ink-900">Reported findings</h2><span className="text-xs text-ink-400">{run.bugs.length}</span><Link className="ml-auto text-xs text-brand-700 flex items-center gap-1" href="/bugs">All findings <ArrowRight className="size-3" /></Link></div>{!run.bugs.length ? <EmptyState icon={Bug} title="No reported findings" body="An empty finding list does not establish that the target is defect-free." /> : <ul>{run.bugs.map((bug) => <li key={bug.id}><Link href={findingHref(run.id, bug.id)} className="flex gap-3 items-center px-4 py-3 border-b border-line last:border-0 hover:bg-subtle"><span className="font-mono text-xs text-ink-400">#{bug.id}</span><span className="min-w-0 flex-1"><span className="text-[13px] text-ink-900 font-medium block truncate">{bug.title}</span><span className="text-2xs text-ink-400">{bug.sourceWorker ?? "Session finding"}</span></span><SeverityBadge severity={bug.severity} /></Link></li>)}</ul>}</div>
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className="relative z-10 flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-ai/10"><AiIcon className={cn("size-4.5", run.status === "running" && "ai-live")} /></span>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2"><h1 className="max-w-[260px] truncate text-sm font-semibold">{runTitle(run.prompt)}</h1><StatusBadge status={run.status} /></div>
+          <Tooltip><TooltipTrigger asChild><p className="w-fit text-xs text-muted-foreground">{workers ? `${activeCount} active · ${workers.length} planned ${workers.length === 1 ? "agent" : "agents"}` : "Recorded session"}</p></TooltipTrigger><TooltipContent>The planner chooses the number of agents from the brief; it is not a fixed count.</TooltipContent></Tooltip>
         </div>
+      </div>
+      <div className="flex min-w-[180px] max-w-sm flex-1 items-center gap-3">
+        {counts ? <><ProgressBar value={counts.total ? resolved / counts.total * 100 : 0} tone="ai" className="h-2 flex-1" /><span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{resolved}/{counts.total} cases resolved</span></> : <span className="text-xs text-muted-foreground">Legacy case tracking unknown</span>}
+      </div>
+      <div className="ml-auto flex items-center gap-2">
+        <Button variant="outline" size="sm" asChild><Link href={`/exploration?from=${encodeURIComponent(run.id)}`}><RotateCcw />Reuse brief</Link></Button>
+        {run.status === "running" && <Button variant="outline" size="sm" className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={stopping} onClick={() => setStopOpen(true)}>{stopping ? <Loader2 className="animate-spin" /> : <Square />}{stopping ? "Stopping…" : "Stop run"}</Button>}
+      </div>
+    </div>
+    {stopState?.id === run.id && <div role="status" className={cn("border-b px-4 py-2 text-xs", stopState.error ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-800 dark:text-amber-300")}>{stopState.error ? <>{stopState.error} <Button variant="link" size="xs" className="h-auto p-0 text-inherit underline" onClick={stop}>Retry stop request</Button></> : run.status === "running" ? stopState.phase === "requesting" ? "Sending stop request…" : "Stop requested. Agents are closing browsers and finalizing evidence; the run stays running until cleanup finishes." : "Run ended. Available evidence and reported findings have been kept."}</div>}
+    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[400px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[440px_minmax(0,1fr)]">
+      <section className="order-last flex min-h-[480px] flex-col border-r bg-background lg:order-none lg:min-h-0"><div className="min-h-0 flex-1"><SessionLog run={run} worker={worker} media={media} logsLoading={Boolean(worker && worker.status !== "queued" && child.loading)} counts={counts} onStopRequest={() => setStopOpen(true)} /></div><GuidanceBox key={run.id} run={run} /></section>
+
+      {/* Toolbar, scope, preview and findings all fit the viewport: only the scope and findings lists scroll, never the whole pane. */}
+      <section className="flex min-h-[640px] flex-col bg-muted/30 lg:min-h-0">
+        <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-background px-4 py-2">
+          <Layers className="size-4 shrink-0 text-muted-foreground" />
+          {workers?.length ? <>
+            <Select value={selectedWorkerId ?? ""} onValueChange={(value) => setSelection({ runId: run.id, workerId: value, follow: false })}>
+              <SelectTrigger size="sm" className="max-w-sm min-w-[200px] flex-1" aria-label="Select agent"><SelectValue placeholder="Select an agent" /></SelectTrigger>
+              <SelectContent>{workers.map((item) => <SelectItem key={item.id} value={item.id}><span className={cn("size-1.5 rounded-full", item.status === "running" ? "bg-primary" : item.status === "queued" ? "bg-muted-foreground/50" : item.status === "error" ? "bg-destructive" : "bg-emerald-500")} />{item.name}<span className="text-muted-foreground">· {item.status}</span></SelectItem>)}</SelectContent>
+            </Select>
+            <div className="flex items-center gap-2"><Checkbox id="follow-worker" checked={follow} onCheckedChange={(checked) => setSelection({ runId: run.id, workerId: selectedWorkerId ?? null, follow: checked === true })} /><Label htmlFor="follow-worker" className="text-xs font-normal whitespace-nowrap text-muted-foreground">Follow active agent</Label></div>
+          </> : <span className="text-xs text-muted-foreground">{workers ? "Agent plan pending" : run.workerName ?? "Recorded browser session"}</span>}
+          {worker && <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">{worker.testCases.length} cases · {worker.bugs} {worker.bugs === 1 ? "finding" : "findings"}</span>}
+        </div>
+
+        {worker && (worker.scope || worker.summary) && (
+          <div className="shrink-0 border-b bg-background px-4 py-2 text-xs">
+            <div className="flex items-start gap-3">
+              <div className={cn("min-w-0 flex-1 space-y-1.5 text-muted-foreground", scopeOpen && "max-h-40 overflow-y-auto pr-1")}>
+                {worker.scope && <p className={cn("whitespace-pre-wrap", !scopeOpen && "line-clamp-1")}><span className="mr-1.5 font-medium text-foreground">Scope</span>{worker.scope}</p>}
+                {worker.summary && (scopeOpen || !worker.scope) && <p className={cn("whitespace-pre-wrap", !scopeOpen && "line-clamp-1")}><span className="mr-1.5 font-medium text-foreground">Summary</span>{worker.summary}</p>}
+              </div>
+              <Button variant="link" size="xs" className="h-auto shrink-0 p-0" aria-expanded={scopeOpen} onClick={() => setScopeOpen((open) => !open)}>{scopeOpen ? "Less" : "More"}</Button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1 flex-col p-3">
+          {workers?.length === 0 ? <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><EmptyState icon={Layers} title={run.status === "running" ? "Planning specialist agents" : "No agents were planned"} body="A browser preview is available once an agent starts." /></div>
+            : worker?.status === "queued" ? <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><EmptyState icon={Radar} title="Agent queued" body="This agent is waiting for an execution slot. Its browser has not started." /></div>
+            : child.error && workers ? <ErrorState message={child.error} onRetry={child.refresh} />
+            : media ? <RunMedia key={media.id} session={media} fill />
+            : <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><LoadingState label="Loading agent browser session…" /></div>}
+        </div>
+
+        <Collapsible open={findingsOpen} onOpenChange={setFindingsOpen} className="shrink-0 border-t bg-background">
+          <div className="flex h-11 items-center gap-2 px-3">
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm" aria-controls="run-findings" className="-ml-1 min-w-0 gap-2 px-2">
+                <ChevronDown className={cn("text-muted-foreground transition-transform", !findingsOpen && "-rotate-90")} />
+                <Bug className="text-muted-foreground" />
+                <span className="font-semibold">Reported findings</span>
+                <span className={cn("rounded-full px-1.5 text-[11px] font-semibold tabular-nums", run.bugs.length ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{run.bugs.length}</span>
+              </Button>
+            </CollapsibleTrigger>
+            {!findingsOpen && run.bugs.length > 0 && <span className="min-w-0 truncate text-xs text-muted-foreground">Latest: {run.bugs[run.bugs.length - 1].title}</span>}
+            <Button variant="link" size="sm" className="ml-auto shrink-0" asChild><Link href={`/bugs?session=${encodeURIComponent(run.id)}`}>All findings<ArrowRight /></Link></Button>
+          </div>
+          <CollapsibleContent id="run-findings" className="max-h-[28vh] overflow-y-auto border-t">
+            {!run.bugs.length ? <p className="px-4 py-3 text-xs text-muted-foreground">No findings reported yet. An empty list does not mean the target is defect-free.</p>
+              : <ul className="divide-y">{run.bugs.map((bug) => <li key={bug.id}><Link href={findingHref(run.id, bug.id)} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50"><span className="font-mono text-xs text-muted-foreground">#{bug.id}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{bug.title}</span><span className="text-xs text-muted-foreground">{bug.sourceWorker ?? "Session finding"}</span></span><SeverityBadge severity={bug.severity} /></Link></li>)}</ul>}
+          </CollapsibleContent>
+        </Collapsible>
       </section>
     </div>
-    <Modal open={stopOpen} onClose={() => setStopOpen(false)} title="Stop exploration?" description="Request cancellation of this session and its active workers. Browser cleanup and evidence finalization may take a moment." footer={<><Button onClick={() => setStopOpen(false)}>Keep running</Button><Button variant="danger" icon={Square} onClick={stop}>Request stop</Button></>}><p className="text-[13px] text-ink-700">{run.bugs.length} reported findings are retained. Cases without a final result are not treated as passed.</p></Modal>
+    <AlertDialog open={stopOpen} onOpenChange={setStopOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Stop this test run?</AlertDialogTitle>
+          <AlertDialogDescription>All active agents are cancelled. Closing browsers and finalizing evidence may take a moment. {run.bugs.length} reported {run.bugs.length === 1 ? "finding is" : "findings are"} kept; cases without a final result are not treated as passed.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep running</AlertDialogCancel>
+          <AlertDialogAction className="bg-destructive text-white hover:bg-destructive/90" onClick={() => void stop()}><Square />Stop run</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }

@@ -296,11 +296,14 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 | `LLM_API_KEY` | required | Provider key |
 | `LLM_BASE_URL` | OpenCode Go | OpenAI-compatible base URL |
 | `LLM_MODEL` | provider-specific | Model supporting tools |
+| `LLM_INPUT_PRICE_PER_MTOK` | unset | Optional. US dollars per million input tokens, for the dashboard's cost estimate |
+| `LLM_OUTPUT_PRICE_PER_MTOK` | unset | Optional. US dollars per million output tokens, for the dashboard's cost estimate |
 | `LLM_VISION` | `true` | Screenshot input |
 | `DATABASE_URL` | required | Neon pooled connection |
 | `DATABASE_URL_UNPOOLED` | optional | Neon direct connection |
 | `NEON_AUTH_BASE_URL` | required | Neon Auth branch URL |
 | `NEON_AUTH_COOKIE_SECRET` | required | 32+ character cookie secret |
+| `CREDENTIALS_KEY` | derived from `NEON_AUTH_COOKIE_SECRET` | Encrypts per-run test-account credentials; web and worker must share it |
 | `RUNNER_MODE` | `queue` | `queue` or `inline` |
 | `MAX_RUNS_PER_DAY` | `10` | Per-user daily runs |
 | `MAX_ACTIVE_RUNS` | `2` | Per-user running/queued runs |
@@ -312,6 +315,14 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 | `ALLOW_PRIVATE_TARGETS` | `false` | Allow localhost/private targets |
 | `SIGNUP_ALLOWLIST` | empty | Open signup; set emails to restrict |
 | `HEADLESS` | `true` | `false` shows the worker browser |
+| `JIRA_BASE_URL` | empty | Jira Cloud site, e.g. `https://your-team.atlassian.net`. Empty disables Jira |
+| `JIRA_EMAIL` | empty | Atlassian account that creates the issues |
+| `JIRA_API_TOKEN` | empty | API token for that account |
+| `JIRA_PROJECT_KEY` | empty | Project that receives findings, e.g. `QA` |
+| `JIRA_ISSUE_TYPE` | `Bug` | Issue type name in that project |
+| `APP_URL` | empty | Public app URL for evidence links inside Jira issues |
+
+**Jira.** With the four `JIRA_*` values set, each finding's detail page shows **Create Jira issue**. It files the title, description, steps, expected/actual result and provenance, attaches the saved screenshot, and labels the issue `qascade` and `qascade-severity-<level>`. A finding can be filed once; afterwards the button links to the issue. All issues are created by the configured account. Run `npm run db:migrate` after upgrading so the `qa_jira_issues` table exists.
 
 Planner team size is **task-derived**, not user-selected. `MAX_WORKERS_PER_USER` and `QA_MAX_WORKERS` are ceilings, not fixed counts.
 
@@ -381,6 +392,7 @@ Agents cloning this repo should follow this order:
 - [ ] Neon Auth has the public origin as a trusted domain.
 - [ ] You have a backup plan for the `qa-data` volume and Neon.
 - [ ] Per-user quotas are appropriate.
+- [ ] If Jira is enabled, `JIRA_API_TOKEN` belongs to an account that can only create issues in the intended project.
 
 ## 13. Public deployment
 

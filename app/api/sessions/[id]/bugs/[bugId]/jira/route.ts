@@ -1,0 +1,66 @@
+import { connection } from "next/server";
+import { requireUser, unauthorized } from "@/lib/auth/guard";
+import { claimJiraFiling, completeJiraFiling, createJiraIssue, getJiraLink, JiraError, jiraStatus, releaseJiraFiling } from "@/lib/jira";
+import { getOwnedSession, sessionDir } from "@/lib/store";
+
+type Context = { params: Promise<{ id: string; bugId: string }> };
+
+async function ownedFinding(context: Context, ownerId: string) {
+  const { id, bugId } = await context.params;
+  if (!/^\d+$/.test(bugId) || !Number.isSafeInteger(Number(bugId))) return null;
+  const session = await getOwnedSession(id, ownerId);
+  const bug = session?.bugs.find((item) => item.id === Number(bugId));
+  return session && bug ? { session, bug } : null;
+}
+
+export async function GET(_request: Request, context: Context) {
+  await connection();
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const found = await ownedFinding(context, user.id);
+  if (!found) return Response.json({ error: "Finding not found." }, { status: 404 });
+  const jira = jiraStatus();
+  const issue = await getJiraLink(found.session.id, found.bug.id);
+  return Response.json({ ...jira, issue });
+}
+
+export async function POST(_request: Request, context: Context) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const found = await ownedFinding(context, user.id);
+  if (!found) return Response.json({ error: "Finding not found." }, { status: 404 });
+  if (!jiraStatus().configured) return Response.json({ error: "Jira is not configured on the server. Ask the workspace operator to set the JIRA_* variables." }, { status: 503 });
+  const { session, bug } = found;
+
+  const claim = await claimJiraFiling(session.id, bug.id, user.id);
+  if (claim === "pending") return Response.json({ error: "A Jira issue for this finding is already being created. Refresh in a moment." }, { status: 409 });
+  if (claim !== "claimed") return Response.json({ issue: claim, existing: true });
+
+  // Screenshots live with the worker session that captured them; it must belong to the same user.
+  const sourceId = bug.sourceSessionId ?? session.id;
+  const source = sourceId === session.id ? session : await getOwnedSession(sourceId, user.id);
+  let result: Awaited<ReturnType<typeof createJiraIssue>>;
+  try {
+    result = await createJiraIssue({
+      bug: source ? bug : { ...bug, screenshot: undefined },
+      session,
+      requestedBy: user.name || user.email || user.id,
+      screenshotDir: sessionDir(sourceId),
+    });
+  } catch (error) {
+    await releaseJiraFiling(session.id, bug.id).catch(() => {});
+    if (error instanceof JiraError) return Response.json({ error: error.message }, { status: 502 });
+    console.error("Could not create Jira issue:", error);
+    return Response.json({ error: "Could not create the Jira issue." }, { status: 500 });
+  }
+
+  const issue = { key: result.key, url: result.url };
+  try {
+    await completeJiraFiling(session.id, bug.id, issue);
+  } catch (error) {
+    // The issue exists in Jira. Keep the pending claim so a retry cannot file a duplicate before it expires.
+    console.error(`Created Jira issue ${issue.key} but could not record it:`, error);
+    return Response.json({ issue, attachmentError: result.attachmentError, warning: `Created ${issue.key}, but QASCADE could not save the link. Do not file this finding again.` });
+  }
+  return Response.json({ issue, attachmentError: result.attachmentError });
+}

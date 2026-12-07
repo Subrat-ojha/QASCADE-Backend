@@ -1,12 +1,12 @@
 "use client";
 
 import clsx from 'clsx';
-import type { LucideIcon, LucideProps } from 'lucide-react';
+import type { LucideIcon, LucideProps } from "lucide-react";
 import { forwardRef, type CSSProperties } from 'react';
 
-// Keep the supplied mark's geometry, with the QASCADE teal palette.
-const LIGHT = ['#0f766e', '#107d72', '#138477', '#168b7b', '#199280'];
-const DARK = ['#5eead4', '#6cebd7', '#79edda', '#86eedd', '#93f0e0'];
+// The Qascade AI mark: blue to violet along the diagonal (row + column), the same ramp as the "Thinking…" shimmer text.
+const LIGHT = ['#2563eb', '#4257ea', '#5f4bea', '#6f42eb', '#7c3aed'];
+const DARK = ['#93b4fd', '#a3adfb', '#b0a6fa', '#bba0f8', '#c4b5fd'];
 
 const AiMark = forwardRef<SVGSVGElement, LucideProps>(function AiIcon({ className }, ref) {
   return (

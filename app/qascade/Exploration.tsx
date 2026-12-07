@@ -3,13 +3,26 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowUp, ArrowUpRight, Loader2, MessageSquarePlus, Paperclip, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ArrowUpRight, ChevronDown, Globe, KeyRound, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { cn } from "cn";
 import { createRun, useSession, useWorkspace } from "./data";
 import { relativeTime, runHref, runTitle } from "./format";
 import { AiIcon } from "./components/ui/AiIcon";
 import { Badge, StatusBadge } from "./components/ui/Badge";
-import { ErrorState, LoadingState } from "./components/ui/Feedback";
+import { ErrorState } from "./components/ui/Feedback";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { targetUrls } from "@/lib/targets";
+
+type AccountFields = { username: string; password: string; loginUrl: string; notes: string };
+const emptyAccount: AccountFields = { username: "", password: "", loginUrl: "", notes: "" };
 
 const prompts = [
   { title: "Explore the main user flows", prompt: "Explore the main user-facing flows. Check navigation, forms, and clear success or error feedback. Do not submit purchases or perform destructive actions." },
@@ -22,6 +35,7 @@ export default function Exploration() {
   const router = useRouter();
   const params = useSearchParams();
   const from = params.get("from");
+  const note = params.get("note");
   const source = useSession(from);
   const { sessions, runtime, loading, error, runtimeError, refresh } = useWorkspace();
   const [message, setMessage] = useState("");
@@ -30,6 +44,8 @@ export default function Exploration() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [account, setAccount] = useState<AccountFields>(emptyAccount);
   const copied = useRef<string | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const fixtureInput = useRef<HTMLInputElement>(null);
@@ -37,8 +53,8 @@ export default function Exploration() {
   useEffect(() => {
     if (!from || !source.session || copied.current === from) return;
     copied.current = from;
-    setMessage(source.session.prompt);
-  }, [from, source.session]);
+    setMessage(note?.trim() ? `${source.session.prompt}\n\nFollow-up instructions:\n${note.trim()}` : source.session.prompt);
+  }, [from, note, source.session]);
 
   const targets = targetUrls(message);
   const ready = !!runtime?.configured && !!message.trim() && !starting && !(from && source.loading);
@@ -52,6 +68,8 @@ export default function Exploration() {
     setAskForTarget(false);
     setStartError(null);
     setFiles([]);
+    setAccount(emptyAccount);
+    setAccountOpen(false);
     router.replace("/exploration");
   }
 
@@ -88,13 +106,27 @@ export default function Exploration() {
       setAskForTarget(true);
       return;
     }
+    const accountUsed = Object.values(account).some((value) => value.trim());
+    if (accountUsed && (!account.username.trim() || !account.password)) {
+      setAccountOpen(true);
+      setStartError("Enter both the username or email and the password for the test account, or clear it.");
+      return;
+    }
+    if (account.loginUrl.trim() && !/^https?:\/\/\S+$/i.test(account.loginUrl.trim())) {
+      setAccountOpen(true);
+      setStartError("The login page must be a full URL starting with https://.");
+      return;
+    }
     setStarting(true);
     setAskForTarget(false);
     setStartError(null);
     if (files.length > 5) { setStarting(false); setStartError("Attach at most 5 fixture files to a run."); return; }
     if (files.some((file) => file.size > 10 * 1024 * 1024)) { setStarting(false); setStartError("Each fixture must be 10 MiB or smaller."); return; }
     try {
-      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files);
+      const credentials = accountUsed
+        ? { username: account.username.trim(), password: account.password, ...(account.loginUrl.trim() && { loginUrl: account.loginUrl.trim() }), ...(account.notes.trim() && { notes: account.notes.trim() }) }
+        : undefined;
+      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials);
       void refresh();
       router.push(runHref(run.id));
     } catch (cause) {
@@ -103,65 +135,126 @@ export default function Exploration() {
     }
   }
 
+  const hasAccount = Boolean(account.username.trim() && account.password);
+
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-canvas">
-      <aside className="hidden w-[250px] shrink-0 flex-col border-r border-line bg-surface md:flex">
-        <div className="border-b border-line p-3">
-          <button type="button" onClick={newTest} className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-navy-900 text-sm font-medium text-snow transition-colors hover:bg-navy-800"><MessageSquarePlus className="size-4" />New test run</button>
+    <div className="flex h-full min-h-0 overflow-hidden">
+      <aside className="hidden w-[260px] shrink-0 flex-col border-r bg-muted/30 md:flex">
+        <div className="p-3">
+          <Button onClick={newTest} className="w-full"><MessageSquarePlus />New test run</Button>
         </div>
-        <div className="px-4 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-wider text-ink-400">Recent test runs</div>
-        <nav aria-label="Recent test runs" className="flex-1 overflow-y-auto scroll-thin px-2 pb-3">
-          {loading && !recent.length ? <LoadingState label="Loading run history…" /> : error ? <ErrorState message={error} onRetry={() => void refresh()} /> : !recent.length ? <p className="px-3 py-4 text-center text-xs leading-relaxed text-ink-400">No test runs yet. Your runs will appear here.</p> : recent.map((run) => <Link key={run.id} href={runHref(run.id)} className="mb-1 block rounded-md px-3 py-2.5 transition-colors hover:bg-subtle"><span className="block truncate text-xs font-medium text-ink-800">{runTitle(run.prompt)}</span><span className="mt-1 flex items-center gap-1.5 text-[10px] text-ink-400"><StatusBadge status={run.status} />{relativeTime(run.createdAt)}</span><span className="mt-1 block truncate text-[10px] text-ink-400">{run.bugs} reported {run.bugs === 1 ? "finding" : "findings"}</span></Link>)}
-        </nav>
-        <div className="border-t border-line px-3 py-3 text-[10px] leading-relaxed text-ink-400">Open a run to review its agents, cases, findings, activity, and evidence in one session.</div>
+        <div className="px-4 pt-2 pb-1.5 text-xs font-medium text-muted-foreground">Recent test runs</div>
+        <ScrollArea className="min-h-0 flex-1">
+          <nav aria-label="Recent test runs" className="px-2 pb-3">
+            {loading && !recent.length
+              ? <div className="space-y-2 p-1">{[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-[68px] w-full rounded-lg" />)}</div>
+              : error ? <div className="p-1"><ErrorState message={error} onRetry={() => void refresh()} /></div>
+              : !recent.length ? <p className="px-3 py-6 text-center text-xs leading-relaxed text-muted-foreground">No test runs yet. Your runs will appear here.</p>
+              : recent.map((run) => (
+                <Link key={run.id} href={runHref(run.id)} className="mb-1 block rounded-lg px-3 py-2.5 transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                  <span className="block truncate text-sm font-medium">{runTitle(run.prompt)}</span>
+                  <span className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground"><StatusBadge status={run.status} />{relativeTime(run.createdAt)}</span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">{run.bugs} reported {run.bugs === 1 ? "finding" : "findings"}</span>
+                </Link>
+              ))}
+          </nav>
+        </ScrollArea>
+        <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground">Open a run to review its agents, cases, findings, activity and evidence.</p>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 sm:px-6">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-50"><AiIcon className="size-5" /></span>
-          <div className="min-w-0"><div className="truncate text-[14px] font-semibold text-ink-900">Qascade AI</div><div className="text-[10px] text-ink-500">Browser testing assistant</div></div>
-          <div className="flex-1" />
-          <Badge tone="gray">{runtime?.browser ?? "Chromium"}</Badge>
-          <Badge tone={runtime?.configured ? "green" : "amber"} dot>{runtime?.configured ? "AI ready" : "AI unavailable"}</Badge>
-        </header>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[860px] flex-1 flex-col items-center justify-center px-4 py-10 sm:px-8">
+            <div className="mb-5 flex size-14 items-center justify-center rounded-2xl border bg-gradient-to-b from-primary/10 to-primary/5 shadow-xs"><AiIcon className="size-8" /></div>
+            <h1 className="text-center text-3xl font-semibold tracking-tight">What should we test?</h1>
+            <p className="mt-2 max-w-xl text-center text-sm leading-relaxed text-muted-foreground">Describe the flows to check and include the site URL. QASCADE plans the work, runs AI agents in real browsers and reports what it finds.</p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <Badge tone={runtime?.configured ? "green" : "amber"} dot>{runtime ? (runtime.configured ? "AI ready" : "AI unavailable") : "Checking AI…"}</Badge>
+              <Badge tone="gray">{runtime?.browser ?? "Chromium"}</Badge>
+            </div>
+            {from && (
+              <Alert className="mt-6 w-full max-w-2xl border-primary/20 bg-primary/5">
+                <RotateCcw />
+                <AlertTitle>Follow-up run</AlertTitle>
+                <AlertDescription>{source.loading ? "Loading the earlier run brief…" : source.error ? <ErrorState message={source.error} onRetry={() => void source.refresh()} /> : <>This reuses the earlier run&apos;s brief to start a <strong>new</strong> test. The plan and findings are generated again; nothing is replayed.</>}</AlertDescription>
+              </Alert>
+            )}
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scroll-thin">
-          <div className="mx-auto flex w-full max-w-[900px] flex-1 flex-col items-center justify-center px-4 py-8 sm:px-8">
-            <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-brand-50"><AiIcon className="size-9" /></div>
-            <h1 className="text-center text-2xl font-semibold tracking-tight text-ink-900 sm:text-[28px]">New test run</h1>
-            <p className="mt-2 max-w-xl text-center text-sm leading-relaxed text-ink-500">Describe what you want tested. Add a target URL if you know it; QASCADE will ask if it needs clarification.</p>
-            {from && <div className="mt-4 w-full max-w-2xl rounded-lg border border-brand-100 bg-brand-50/50 p-3 text-xs text-ink-600">{source.loading ? "Loading the earlier run brief…" : source.error ? <ErrorState message={source.error} onRetry={() => void source.refresh()} /> : <>This uses the previous run&apos;s brief to start a <strong>new</strong> test. The plan and findings will be generated again; this is not a recording replay.</>}</div>}
-
-            <div className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2" aria-label="Example testing requests">
-              {prompts.map((item) => <button key={item.title} type="button" onClick={() => choosePrompt(item.prompt)} className="group min-h-[68px] rounded-xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"><span className="flex items-start gap-3"><Sparkles className="mt-0.5 size-4 shrink-0 text-brand-600" /><span className="min-w-0 flex-1 text-[13px] text-ink-600">{item.title}</span><ArrowUpRight className="size-3.5 shrink-0 text-ink-300 transition-colors group-hover:text-brand-600" /></span></button>)}
+            <div className="mt-8 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2" aria-label="Example testing requests">
+              {prompts.map((item) => (
+                <button key={item.title} type="button" onClick={() => choosePrompt(item.prompt)} className="group flex min-h-[64px] items-start gap-3 rounded-xl border bg-card px-4 py-3 text-left shadow-xs transition-all outline-none hover:-translate-y-px hover:border-primary/40 hover:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                  <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 text-sm">{item.title}</span>
+                  <ArrowUpRight className="size-4 shrink-0 text-muted-foreground/50 transition-colors group-hover:text-primary" />
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="w-full shrink-0 px-4 pb-3 sm:px-8">
-            <div className="mx-auto max-w-[900px]">
-              {runtimeError && <div className="mb-2"><ErrorState message={runtimeError} onRetry={() => void refresh()} /></div>}
-              {startError && <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700"><AlertCircle className="mt-0.5 size-4 shrink-0" /><span>{startError}</span></div>}
-              {askForTarget && <div role="status" className="mb-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-3 text-sm text-ink-700" aria-live="polite">
-                <p className="font-medium">{targets.length > 1 ? "Which application should I test?" : "Which application URL should I test?"}</p>
-                {targets.length > 1 ? <div className="mt-2 flex flex-wrap gap-2">{targets.map((target) => <button key={target} type="button" onClick={() => { setSelectedTarget(target); setAskForTarget(false); }} className="rounded-md border border-brand-200 bg-white px-3 py-1.5 text-xs text-brand-800 hover:bg-brand-100">{new URL(target).host}</button>)}</div> : <p className="mt-1 text-xs text-ink-500">Add the site&apos;s URL anywhere in your request, then send it again.</p>}
-              </div>}
-              {runtime && !runtime.configured && <p className="mb-2 text-xs text-amber-700">A provider key is not configured on the server. Ask the workspace operator to configure the model provider before starting a run.</p>}
-              <form onSubmit={start} className="rounded-2xl border border-line bg-surface shadow-card focus-within:border-brand-300 focus-within:ring-2 focus-within:ring-brand-100">
-                <label htmlFor="test-request" className="sr-only">Testing request and optional application URL</label>
-                <textarea ref={composer} id="test-request" required rows={3} className="max-h-48 min-h-[112px] w-full resize-y bg-transparent px-4 pt-3.5 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none" placeholder="Describe what you want tested and include the site URL if you know it…" value={message} onChange={(event) => { setMessage(event.target.value); setSelectedTarget(null); setAskForTarget(false); setStartError(null); }} disabled={starting} />
-                <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2.5">
-                  <button type="button" onClick={() => fixtureInput.current?.click()} disabled={starting} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] text-ink-500 hover:bg-subtle hover:text-ink-900 disabled:opacity-40"><Paperclip className="size-3.5" />Fixtures</button>
+          <div className="sticky bottom-0 w-full shrink-0 bg-gradient-to-t from-background via-background to-background/0 px-4 pt-4 pb-4 sm:px-8">
+            <div className="mx-auto max-w-[860px] space-y-2">
+              {runtimeError && <ErrorState message={runtimeError} onRetry={() => void refresh()} />}
+              {startError && <Alert variant="destructive"><AlertCircle /><AlertDescription>{startError}</AlertDescription></Alert>}
+              {askForTarget && (
+                <Alert className="border-primary/30 bg-primary/5" aria-live="polite">
+                  <Globe />
+                  <AlertTitle>{targets.length > 1 ? "Which application should I test?" : "Which application URL should I test?"}</AlertTitle>
+                  <AlertDescription>
+                    {targets.length > 1
+                      ? <div className="mt-1 flex flex-wrap gap-2">{targets.map((target) => <Button key={target} variant="outline" size="sm" onClick={() => { setSelectedTarget(target); setAskForTarget(false); }}>{new URL(target).host}</Button>)}</div>
+                      : <p>Add the site&apos;s URL anywhere in your request, then send it again.</p>}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {runtime && !runtime.configured && <Alert className="border-amber-500/30 bg-amber-500/5 text-amber-800 dark:text-amber-300"><AlertCircle /><AlertDescription className="text-inherit">A model provider is not configured on the server. Ask the workspace operator to configure it before starting a run.</AlertDescription></Alert>}
+
+              <form onSubmit={start} className="overflow-hidden rounded-2xl border bg-card shadow-lg shadow-black/5 transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
+                <Label htmlFor="test-request" className="sr-only">Testing request and optional application URL</Label>
+                <Textarea ref={composer} id="test-request" required rows={3} className="max-h-56 min-h-[112px] resize-none rounded-none border-0 bg-transparent px-4 pt-4 text-[15px] leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent" placeholder="e.g. Test sign-up and the onboarding wizard on https://app.example.com — skip payments." value={message} onChange={(event) => { setMessage(event.target.value); setSelectedTarget(null); setAskForTarget(false); setStartError(null); }} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} disabled={starting} />
+                {files.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
+                    {files.map((file, index) => (
+                      <span key={`${file.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-muted/60 py-0.5 pr-1 pl-2 text-xs">
+                        <Paperclip className="size-3 shrink-0 text-muted-foreground" /><span className="max-w-[200px] truncate">{file.name}</span>
+                        <Button type="button" variant="ghost" size="icon-xs" onClick={() => removeFile(index)} aria-label={`Remove ${file.name}`} className="hover:text-destructive"><X /></Button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1 border-t bg-muted/30 px-2 py-2">
+                  <Tooltip>
+                    <TooltipTrigger asChild><Button type="button" variant="ghost" size="sm" onClick={() => fixtureInput.current?.click()} disabled={starting} className="text-muted-foreground"><Paperclip />Fixtures{files.length > 0 && <span className="tabular-nums">· {files.length}</span>}</Button></TooltipTrigger>
+                    <TooltipContent>Attach up to 5 files (10 MiB each) for this run only</TooltipContent>
+                  </Tooltip>
                   <input ref={fixtureInput} type="file" multiple className="sr-only" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[10px] text-ink-400">If the target is missing or ambiguous, QASCADE will ask you.</span>
-                  {selectedTarget && <span className="hidden max-w-[180px] truncate text-[10px] text-ink-400 sm:inline">Target: {new URL(selectedTarget).host}</span>}
-                  <button type="submit" aria-label="Send testing request" disabled={!ready} className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-40">{starting ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}</button>
+                  <Button type="button" variant="ghost" size="sm" aria-expanded={accountOpen} aria-controls="test-account" onClick={() => setAccountOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", accountOpen && "bg-accent text-foreground")}>
+                    <KeyRound />Test account{hasAccount && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="added" />}<ChevronDown className={cn("transition-transform", accountOpen && "rotate-180")} />
+                  </Button>
+                  <span className="flex-1" />
+                  {selectedTarget && <Badge tone="blue" className="hidden max-w-[200px] sm:inline-flex"><Globe className="size-3" /><span className="truncate">{new URL(selectedTarget).host}</span></Badge>}
+                  <span className="hidden text-xs text-muted-foreground lg:inline">Ctrl ↵ to send</span>
+                  <Button type="submit" size="icon" aria-label="Send testing request" disabled={!ready} className="rounded-xl">{starting ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
                 </div>
-                {files.length > 0 && <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2">
-                  <span className="text-[10px] text-ink-400">Run fixtures:</span>
-                  {files.map((file, index) => <span key={`${file.name}-${index}`} className="inline-flex max-w-full items-center gap-1 rounded border border-line bg-subtle px-1.5 py-0.5 text-[10px] text-ink-600"><Paperclip className="size-3 shrink-0" /><span className="truncate">{file.name}</span><button type="button" onClick={() => removeFile(index)} aria-label={`Remove ${file.name}`} className="shrink-0 text-ink-400 hover:text-red-600"><X className="size-3" /></button></span>)}
-                </div>}
+                <Collapsible open={accountOpen} onOpenChange={setAccountOpen}>
+                  <CollapsibleContent>
+                    <fieldset id="test-account" disabled={starting} className="space-y-3 border-t px-4 py-4">
+                      <legend className="sr-only">Test account</legend>
+                      <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+                        <ShieldCheck className="mt-px size-4 shrink-0 text-emerald-600" />
+                        <p>Give the agents an account so they can sign in and test the signed-in app. Use a dedicated test account. The password is encrypted, never shown to the AI model (it types a placeholder that is filled in) and deleted when the run ends. Every agent in the run may use it.</p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5"><Label htmlFor="account-username">Username or email</Label><Input id="account-username" autoComplete="off" spellCheck={false} maxLength={200} value={account.username} onChange={(event) => { setAccount({ ...account, username: event.target.value }); setStartError(null); }} /></div>
+                        <div className="grid gap-1.5"><Label htmlFor="account-password">Password</Label><Input id="account-password" type="password" autoComplete="new-password" maxLength={200} value={account.password} onChange={(event) => { setAccount({ ...account, password: event.target.value }); setStartError(null); }} /></div>
+                        <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="account-login">Login page <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="account-login" type="url" placeholder="https://app.example.com/login" maxLength={2000} value={account.loginUrl} onChange={(event) => { setAccount({ ...account, loginUrl: event.target.value }); setStartError(null); }} /></div>
+                        <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="account-notes">Notes for the agents <span className="font-normal text-muted-foreground">(optional)</span></Label><Textarea id="account-notes" rows={2} className="min-h-[60px]" placeholder="e.g. Sign up with these details if the account doesn't exist. No 2FA." maxLength={1000} value={account.notes} onChange={(event) => setAccount({ ...account, notes: event.target.value })} /></div>
+                      </div>
+                      {Object.values(account).some((value) => value) && <Button type="button" variant="ghost" size="sm" onClick={() => setAccount(emptyAccount)} className="text-muted-foreground"><X />Clear test account</Button>}
+                    </fieldset>
+                  </CollapsibleContent>
+                </Collapsible>
               </form>
-              <p className="mt-2 text-center text-[10px] leading-relaxed text-ink-400">A real browser session will start. Only test sites you are authorized to access. Fixtures are available to this run only; DOCX, PDF, TXT, JSON, CSV, MD and HTML contents can be inspected.</p>
+              <p className="text-center text-xs leading-relaxed text-muted-foreground">A real browser session will start. Only test sites you are authorized to access. Fixture contents (DOCX, PDF, TXT, JSON, CSV, MD, HTML) are readable by this run only.</p>
               <div aria-live="polite" className="sr-only">{starting ? "Starting browser test" : ""}</div>
             </div>
           </div>
@@ -170,4 +263,3 @@ export default function Exploration() {
     </div>
   );
 }
-

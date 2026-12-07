@@ -2,10 +2,11 @@ import path from "node:path";
 import { connection } from "next/server";
 import { getRuntimeDefaults, startSession, type FixtureUpload } from "@/lib/agent";
 import { requireUser, unauthorized } from "@/lib/auth/guard";
+import { assertCredentialsKey, parseCredentials } from "@/lib/credentials";
 import { checkTargetUrl } from "@/lib/safety";
 import { getUserUsage, listSessions } from "@/lib/store";
 import { targetUrls } from "@/lib/targets";
-import type { RunOptions } from "@/lib/types";
+import type { RunCredentials, RunOptions } from "@/lib/types";
 
 const MAX_FIXTURES = 5;
 const MAX_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -28,6 +29,7 @@ export async function POST(request: Request) {
   const contentType = request.headers.get("content-type") ?? "";
   let prompt: unknown;
   let suppliedOptions: unknown;
+  let suppliedCredentials: unknown;
   const fixtures: FixtureUpload[] = [];
 
   if (contentType.includes("multipart/form-data")) {
@@ -39,6 +41,11 @@ export async function POST(request: Request) {
     if (typeof rawOptions === "string" && rawOptions.trim()) {
       try { suppliedOptions = JSON.parse(rawOptions); }
       catch { return fail("Run options must be valid JSON."); }
+    }
+    const rawCredentials = form.get("credentials");
+    if (typeof rawCredentials === "string" && rawCredentials.trim()) {
+      try { suppliedCredentials = JSON.parse(rawCredentials); }
+      catch { return fail("Test account details must be valid JSON."); }
     }
     for (const [key, value] of form.entries()) {
       if (key !== "fixtures" || !(value instanceof File)) continue;
@@ -56,6 +63,7 @@ export async function POST(request: Request) {
     const record = body as Record<string, unknown>;
     prompt = record.prompt;
     suppliedOptions = record.options;
+    suppliedCredentials = record.credentials;
   }
 
   if (typeof prompt !== "string" || !prompt.trim()) return fail("Enter what you want tested.");
@@ -64,6 +72,18 @@ export async function POST(request: Request) {
   for (const target of targets) {
     const checked = await checkTargetUrl(target);
     if (!checked.ok) return fail(`Target ${target} is blocked: ${checked.reason}.`);
+  }
+
+  let credentials: RunCredentials | null;
+  try {
+    credentials = parseCredentials(suppliedCredentials);
+    if (credentials) assertCredentialsKey();
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Test account details are invalid.");
+  }
+  if (credentials?.loginUrl) {
+    const checked = await checkTargetUrl(credentials.loginUrl);
+    if (!checked.ok) return fail(`Login page ${credentials.loginUrl} is blocked: ${checked.reason}.`);
   }
 
   const options: RunOptions = {};
@@ -97,7 +117,7 @@ export async function POST(request: Request) {
   options.concurrency = Math.min(options.concurrency ?? 2, 8);
 
   try {
-    const session = await startSession(prompt.trim(), user.id, options, fixtures);
+    const session = await startSession(prompt.trim(), user.id, options, fixtures, credentials);
     return Response.json({ id: session.id });
   } catch (error) {
     console.error("Failed to start session:", error);

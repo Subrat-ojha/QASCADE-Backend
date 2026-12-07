@@ -48,7 +48,19 @@ export type SessionEvent = { at: number; workerId?: string; workerName?: string 
   | { type: "step"; label: string; ok: boolean; detail?: string; screenshot?: string }
   | { type: "bug"; bugId: number }
   | { type: "error"; text: string }
+  | { type: "guidance"; text: string }
 );
+
+/** A message received by a worker's disposable inbox. Content is untrusted email text. */
+export type InboxMessage = { id: string; from: string; subject: string; receivedAt: number; text: string };
+
+export type WorkerInbox = { address: string; messages: InboxMessage[]; checkedAt?: number };
+
+/** Non-secret description of a user-supplied test account; the password is never stored on the session. */
+export type RunAccount = { username: string; loginUrl?: string; hasNotes?: boolean };
+
+/** Test-account details submitted with a run. Only the server and worker see the password. */
+export type RunCredentials = { username: string; password: string; loginUrl?: string; notes?: string };
 
 export type SessionStatus = "running" | "complete" | "stopped" | "error";
 
@@ -68,6 +80,12 @@ export type CaseCounts = {
   not_applicable: number;
 };
 
+/** Model token usage reported by the provider. `calls` counts responses that reported usage. */
+export type TokenUsage = { input: number; output: number; calls: number };
+
+/** Configured model prices in US dollars per million tokens, used to estimate run cost. */
+export type LlmPricing = { configured: boolean; inputPerMTok?: number; outputPerMTok?: number };
+
 export type RuntimeInfo = {
   configured: boolean;
   browser: "Chromium";
@@ -75,7 +93,12 @@ export type RuntimeInfo = {
   defaults: Required<RunOptions>;
   bounds: { maxWorkers: number; concurrency: number; maxSteps: number };
   fixtures: string[];
+  /** Whether findings can be filed to Jira from this server. */
+  jira: { configured: boolean; projectKey?: string };
+  pricing: LlmPricing;
 };
+
+export type JiraIssueLink = { key: string; url: string };
 
 export type FindingSummary = Bug & {
   runId: string;
@@ -115,6 +138,12 @@ export type Session = {
   workerName?: string;
   testCases?: TestCase[];
   workers?: WorkerSummary[];
+  /** Disposable inbox of this worker session, if the worker created one. */
+  inbox?: WorkerInbox;
+  /** Test account supplied with the run, without its password. */
+  account?: RunAccount;
+  /** Model tokens used by this session's own calls (workers record theirs on their child session). */
+  usage?: TokenUsage;
 };
 
 export type SessionSummary = Pick<Session, "id" | "prompt" | "status" | "createdAt"> & {
@@ -123,4 +152,8 @@ export type SessionSummary = Pick<Session, "id" | "prompt" | "status" | "created
   activeWorkers: number;
   lastEventAt: number;
   caseCounts?: CaseCounts;
+  /** Tokens used by the run and all of its workers; absent for runs from before usage tracking. */
+  usage?: TokenUsage;
+  /** Estimated US dollar cost from `usage` and the configured prices; absent when either is unknown. */
+  cost?: number;
 };

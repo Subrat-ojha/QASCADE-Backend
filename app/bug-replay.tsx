@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AlertCircle, Download, Film, Loader2 } from "lucide-react";
+import { cn } from "cn";
 import type { Bug, Session } from "@/lib/types";
 import { reproductionSegments } from "@/lib/replay";
 
@@ -57,21 +59,28 @@ export function BugReplay({ bug, session }: { bug: Bug; session: Session }) {
     return () => controller.abort();
   }, [session.id, bug.id, sourceStatus, hasSegments, clipKey]);
 
-  if (error) return <p role="alert" className="p-4 text-red-600">{error}</p>;
-  if (!source) return <p className="p-4 text-foreground/60">Loading the source worker recording…</p>;
-  if (source.status === "running") return <p className="p-4 text-foreground/60">This worker is still testing. Its reproduction clip becomes available after recording cleanup.</p>;
-  if (!segments.length) return <p className="p-4 text-foreground/60">No focused reproduction clip is available for this finding. The original run did not retain usable reproduction boundaries. Full-session and unrelated context recordings are not shown here. Use the screenshot and reported steps, or reproduce the finding in a new run.</p>;
+  const note = (text: string, tone: "muted" | "error" = "muted", busy = false) => (
+    <div role={tone === "error" ? "alert" : "status"} className={cn("flex items-start gap-2 rounded-lg border p-4 text-sm", tone === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "bg-muted/40 text-muted-foreground")}>
+      {busy ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" /> : tone === "error" ? <AlertCircle className="mt-0.5 size-4 shrink-0" /> : <Film className="mt-0.5 size-4 shrink-0" />}
+      <p>{text}</p>
+    </div>
+  );
+  if (error) return note(error, "error");
+  if (!source) return note("Loading the source agent recording…", "muted", true);
+  if (source.status === "running") return note("This agent is still testing. Its reproduction clip becomes available after recording cleanup.", "muted", true);
+  if (!segments.length) return note("No focused reproduction clip is available for this finding. The original run did not keep usable reproduction boundaries, and full-session recordings are never substituted. Use the screenshot and reported steps, or reproduce the finding in a new run.");
   const current = clip?.key === clipKey ? clip : null;
-  if (current?.error) return <p role="alert" className="p-4 text-red-600">{current.error}</p>;
-  if (!current?.url) return <p role="status" className="p-4 text-foreground/60">Preparing the bug-only reproduction clip…</p>;
+  if (current?.error) return note(current.error, "error");
+  if (!current?.url) return note("Preparing the bug-only reproduction clip…", "muted", true);
 
   return (
-    <figure className="overflow-hidden rounded-lg border border-foreground/15">
-      <figcaption className="flex flex-wrap items-center gap-2 border-b border-foreground/10 px-3 py-2 text-xs text-foreground/60">
+    <figure className="overflow-hidden rounded-lg border bg-card">
+      <figcaption className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        <Film className="size-3.5" />
         <span>Focused reproduction{bug.sourceWorker ? ` · ${bug.sourceWorker}` : ""} · {segments.reduce((total, part) => total + part.end - part.start, 0).toFixed(1)}s</span>
-        <a href={current.url} download className="ml-auto underline">Download issue clip</a>
+        <a href={current.url} download className="ml-auto inline-flex items-center gap-1 font-medium text-primary hover:underline"><Download className="size-3.5" />Download clip</a>
       </figcaption>
-      <video key={current.url} src={current.url} controls autoPlay muted playsInline aria-label={`Issue replay: ${bug.title}`} className="block max-h-[40vh] w-full" />
+      <video key={current.url} src={current.url} controls autoPlay muted playsInline aria-label={`Issue replay: ${bug.title}`} className="block max-h-[48vh] w-full bg-neutral-950" />
     </figure>
   );
 }

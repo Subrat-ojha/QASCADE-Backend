@@ -1,5 +1,7 @@
 import { connection } from "next/server";
 import { getRuntimeDefaults } from "@/lib/agent";
+import { jiraStatus } from "@/lib/jira";
+import { llmPricing } from "@/lib/pricing";
 import type { RuntimeInfo } from "@/lib/types";
 
 export async function GET() {
@@ -9,6 +11,8 @@ export async function GET() {
     browser: "Chromium",
     ...getRuntimeDefaults(),
     fixtures: [],
+    jira: jiraStatus(),
+    pricing: llmPricing(),
   };
   return Response.json(runtime);
 }

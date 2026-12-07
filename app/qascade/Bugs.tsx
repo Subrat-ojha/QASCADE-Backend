@@ -1,19 +1,25 @@
 "use client";
 
-import clsx from "clsx";
 import { Bug as BugIcon, Plus, Search, X } from "lucide-react";
+import { cn } from "cn";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Severity } from "@/lib/types";
 import { useFindings } from "./data";
 import { findingHref, formatDate, runTitle, targetLabel } from "./format";
-import { Badge, ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
-import { Button } from "./components/ui/Button";
-import { ErrorState, LoadingState } from "./components/ui/Feedback";
-import { Card, EmptyState, PageHeader, Segmented, Select } from "./components/ui/Primitives";
+import { ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
+import { ErrorState } from "./components/ui/Feedback";
+import { EmptyState, PageHeader, Segmented } from "./components/ui/Primitives";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+const accent: Record<Severity, string> = { critical: "bg-red-600", high: "bg-orange-500", medium: "bg-amber-400", low: "bg-slate-400" };
 
 export default function Bugs() {
   const { findings, loading, error, refresh } = useFindings();
@@ -48,49 +54,61 @@ export default function Bugs() {
   return (
     <>
       <PageHeader
-        eyebrow={<Badge tone="blue">QASCADE · Workspace findings</Badge>}
-        title="Agent-reported findings"
-        description="Reports from your recorded runs. Exact duplicates are consolidated within a parent run; overlapping reports may remain. These findings have not been independently verified."
-        actions={<Button variant="ai" icon={Plus} onClick={() => router.push("/exploration")}>Start a new run</Button>}
+        title="Findings"
+        description="Bugs reported by agents across your runs. Exact duplicates are merged within a run; overlapping reports may remain. Findings are not independently verified."
+        actions={<Button asChild><Link href="/exploration"><Plus />New test run</Link></Button>}
       />
-      {error && <div className="mt-4"><ErrorState message={error} onRetry={() => void refresh()} /></div>}
-      {loading && !findings.length ? <LoadingState label="Loading agent-reported findings…" /> : !error || findings.length ? <>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-          {SEVERITIES.map((value) => (
-            <button key={value} type="button" aria-pressed={severity === value} onClick={() => setFilter("severity", severity === value ? "all" : value)} className={clsx("card px-4 py-3 text-left transition-colors", severity === value ? "border-brand-500 ring-2 ring-brand-100" : "hover:border-slate-300")}>
-              <div className="flex items-center justify-between"><SeverityBadge severity={value} /><span className="text-[20px] font-semibold tabular-nums">{findings.filter((finding) => finding.severity === value).length}</span></div>
-              <div className="text-2xs text-ink-400 mt-1">agent-reported</div>
-            </button>
-          ))}
+      {error && <div className="mb-4"><ErrorState message={error} onRetry={() => void refresh()} /></div>}
+      {loading && !findings.length ? (
+        <div className="space-y-4"><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{SEVERITIES.map((value) => <Skeleton key={value} className="h-[84px] rounded-xl" />)}</div><Skeleton className="h-80 rounded-xl" /></div>
+      ) : !error || findings.length ? <>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {SEVERITIES.map((value) => {
+            const active = severity === value;
+            return (
+              <button key={value} type="button" aria-pressed={active} onClick={() => setFilter("severity", active ? "all" : value)} className={cn("relative overflow-hidden rounded-xl border bg-card px-4 py-3.5 text-left shadow-xs transition-all outline-none hover:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50", active && "border-primary ring-[3px] ring-primary/20")}>
+                <span className={cn("absolute inset-y-0 left-0 w-1", accent[value])} aria-hidden="true" />
+                <div className="text-sm font-medium text-muted-foreground capitalize">{value}</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums">{findings.filter((finding) => finding.severity === value).length}</div>
+              </button>
+            );
+          })}
         </div>
-        <Card className="mt-4 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-line">
-            <div className="relative w-64"><Search className="size-3.5 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" /><input aria-label="Search findings" className="input pl-8 h-8" placeholder="Search ID, title, URL or worker" value={q} onChange={(event) => setQ(event.target.value)} /></div>
-            <Select aria-label="Severity" className="w-36" value={severity} onChange={(event) => setFilter("severity", event.target.value)}><option value="all">All severities</option>{SEVERITIES.map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</Select>
-            <Select aria-label="Run" className="w-56" value={run} onChange={(event) => setFilter("session", event.target.value)}><option value="all">All runs</option>{runs.map((finding) => <option key={finding.runId} value={finding.runId}>{runTitle(finding.runPrompt)} · {formatDate(finding.runCreatedAt)} · {finding.runId}</option>)}</Select>
-            <Select aria-label="Target" className="w-44" value={target} onChange={(event) => setFilter("target", event.target.value)}><option value="all">All targets</option>{targets.map((label) => <option key={label} value={label}>{label}</option>)}</Select>
-            {anyFilter && <Button size="xs" variant="ghost" icon={X} onClick={() => { setQ(""); router.replace("/bugs", { scroll: false }); }}>Clear</Button>}
-            <span className="ml-auto text-xs text-ink-500">{rows.length} of {findings.length} reports</span>
+        <Card className="mt-4 gap-0 overflow-hidden py-0">
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+            <div className="relative w-full sm:w-64"><Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search findings" className="h-8 pl-8" placeholder="Search ID, title, URL or agent" value={q} onChange={(event) => setQ(event.target.value)} /></div>
+            <Select value={severity} onValueChange={(value) => setFilter("severity", value)}>
+              <SelectTrigger size="sm" className="w-36" aria-label="Severity"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All severities</SelectItem>{SEVERITIES.map((value) => <SelectItem key={value} value={value}><span className={cn("size-2 rounded-full", accent[value])} />{value[0].toUpperCase() + value.slice(1)}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={run} onValueChange={(value) => setFilter("session", value)}>
+              <SelectTrigger size="sm" className="w-56" aria-label="Run"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All runs</SelectItem>{runs.map((finding) => <SelectItem key={finding.runId} value={finding.runId}><span className="truncate">{runTitle(finding.runPrompt)}</span><span className="text-muted-foreground">· {formatDate(finding.runCreatedAt)}</span></SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={target} onValueChange={(value) => setFilter("target", value)}>
+              <SelectTrigger size="sm" className="w-44" aria-label="Target"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All targets</SelectItem>{targets.map((label) => <SelectItem key={label} value={label}>{label}</SelectItem>)}</SelectContent>
+            </Select>
+            {anyFilter && <Button size="sm" variant="ghost" onClick={() => { setQ(""); router.replace("/bugs", { scroll: false }); }}><X />Clear</Button>}
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">{rows.length} of {findings.length}</span>
             <Segmented size="sm" value={sort} onChange={setSort} options={[{ value: "priority", label: "Severity" }, { value: "newest", label: "Newest" }]} />
           </div>
-          <div className="overflow-x-auto">
-            <table className="table-base">
-              <thead><tr><th>Report ID</th><th>Title</th><th>Run / target</th><th>Severity</th><th>Recording</th><th>Reported / run started</th><th>Run status</th><th>Source worker</th></tr></thead>
-              <tbody>{rows.map((finding) => (
-                <tr key={`${finding.runId}:${finding.id}`} className="row-link" onClick={() => router.push(findingHref(finding.runId, finding.id))}>
-                  <td className="font-mono text-xs text-ink-500"><Link href={findingHref(finding.runId, finding.id)} className="hover:underline">#{finding.id}</Link></td>
-                  <td className="max-w-[360px]"><Link href={findingHref(finding.runId, finding.id)} className="font-medium text-ink-900 hover:underline">{finding.title}</Link><div className="text-2xs text-ink-400 truncate">{finding.url || "No tested URL recorded"}</div></td>
-                  <td><div className="whitespace-nowrap">{targetLabel(finding.runPrompt)}</div><div className="text-2xs text-ink-400 font-mono">{finding.runId}</div></td>
-                  <td><SeverityBadge severity={finding.severity} /></td>
-                  <td><ReplayBadge bug={finding} runStatus={finding.runStatus} /></td>
-                  <td className="text-ink-500 whitespace-nowrap">{formatDate(finding.reportedAt ?? finding.runCreatedAt)}{!finding.reportedAt && <div className="text-2xs text-ink-400">Run started</div>}</td>
-                  <td><StatusBadge status={finding.runStatus} /></td>
-                  <td><div className="whitespace-nowrap">{finding.sourceWorker ?? "Not recorded"}</div>{finding.sourceSessionId && <div className="text-2xs text-ink-400 font-mono">{finding.sourceSessionId}</div>}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-            {!rows.length && <EmptyState icon={BugIcon} title={findings.length ? "No reports match these filters" : "No agent-reported findings yet"} body={findings.length ? "Clear or adjust your filters to see other reports." : "Start a run to explore your application. Findings will appear here when an agent reports them."} action={!findings.length && <Button variant="primary" onClick={() => router.push("/exploration")}>Start a new run</Button>} />}
-          </div>
+          <Table>
+            <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-4">ID</TableHead><TableHead>Finding</TableHead><TableHead>Run / target</TableHead><TableHead>Severity</TableHead><TableHead>Evidence</TableHead><TableHead>Reported</TableHead><TableHead>Run status</TableHead><TableHead className="pr-4">Agent</TableHead></TableRow></TableHeader>
+            <TableBody>{rows.map((finding) => (
+              <TableRow key={`${finding.runId}:${finding.id}`} className="cursor-pointer" onClick={() => router.push(findingHref(finding.runId, finding.id))}>
+                <TableCell className="pl-4 font-mono text-xs text-muted-foreground"><Link href={findingHref(finding.runId, finding.id)} className="hover:underline" onClick={(event) => event.stopPropagation()}>#{finding.id}</Link></TableCell>
+                <TableCell className="max-w-[380px]"><Link href={findingHref(finding.runId, finding.id)} className="block truncate font-medium hover:underline" onClick={(event) => event.stopPropagation()}>{finding.title}</Link><div className="truncate text-xs text-muted-foreground">{finding.url || "No tested URL recorded"}</div></TableCell>
+                <TableCell><div className="max-w-[200px] truncate">{targetLabel(finding.runPrompt)}</div><div className="font-mono text-xs text-muted-foreground">{finding.runId.slice(0, 12)}</div></TableCell>
+                <TableCell><SeverityBadge severity={finding.severity} /></TableCell>
+                <TableCell><ReplayBadge bug={finding} runStatus={finding.runStatus} /></TableCell>
+                <TableCell className="text-muted-foreground">{formatDate(finding.reportedAt ?? finding.runCreatedAt)}{!finding.reportedAt && <div className="text-xs">Run started</div>}</TableCell>
+                <TableCell><StatusBadge status={finding.runStatus} /></TableCell>
+                <TableCell className="pr-4">{finding.sourceWorker ?? <span className="text-muted-foreground">Not recorded</span>}</TableCell>
+              </TableRow>
+            ))}</TableBody>
+          </Table>
+          {!rows.length && <EmptyState icon={BugIcon} title={findings.length ? "No findings match these filters" : "No findings yet"} body={findings.length ? "Clear or adjust the filters to see other reports." : "Start a run to explore your application. Findings appear here when an agent reports one."} action={findings.length ? <Button variant="outline" onClick={() => { setQ(""); router.replace("/bugs", { scroll: false }); }}>Clear filters</Button> : <Button asChild><Link href="/exploration">New test run</Link></Button>} />}
         </Card>
       </> : null}
     </>

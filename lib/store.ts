@@ -1,6 +1,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { deleteRunCredentials } from "./credentials";
 import { query } from "./db";
+import { estimateCost, llmPricing } from "./pricing";
 import type { CaseCounts, FindingSummary, Session, SessionStatus, SessionSummary } from "./types";
 
 const DATA_ROOT = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(process.cwd(), "data");
@@ -21,6 +23,9 @@ type SessionListRow = {
   active_workers: number;
   last_event_at: Date | null;
   case_counts: CaseCounts | null;
+  tokens_in: string | number;
+  tokens_out: string | number;
+  llm_calls: string | number;
 };
 type FindingRow = { id: string; prompt: string; status: SessionStatus; created_at: Date; payload: Session };
 
@@ -117,8 +122,9 @@ export async function saveSession(session: Session) {
     await query(
       `insert into qa_sessions
         (id, owner_id, parent_id, worker_name, prompt, status, created_at, updated_at,
-         bugs_count, worker_count, active_workers, case_counts, last_event_at, payload)
-       values ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10,$11::jsonb,$12,$13::jsonb)
+         bugs_count, worker_count, active_workers, case_counts, last_event_at, payload,
+         tokens_in, tokens_out, llm_calls)
+       values ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10,$11::jsonb,$12,$13::jsonb,$14,$15,$16)
        on conflict (id) do update set
          parent_id = excluded.parent_id,
          worker_name = excluded.worker_name,
@@ -130,7 +136,10 @@ export async function saveSession(session: Session) {
          active_workers = excluded.active_workers,
          case_counts = excluded.case_counts,
          last_event_at = excluded.last_event_at,
-         payload = excluded.payload`,
+         payload = excluded.payload,
+         tokens_in = excluded.tokens_in,
+         tokens_out = excluded.tokens_out,
+         llm_calls = excluded.llm_calls`,
       [
         session.id,
         ownerId,
@@ -145,6 +154,9 @@ export async function saveSession(session: Session) {
         caseCounts ? JSON.stringify(caseCounts) : null,
         new Date(lastEventAt),
         payload,
+        session.usage?.input ?? 0,
+        session.usage?.output ?? 0,
+        session.usage?.calls ?? 0,
       ],
     );
   });
@@ -169,23 +181,38 @@ export async function getOwnedSession(id: string, ownerId: string): Promise<Sess
 
 export async function listSessions(ownerId: string): Promise<SessionSummary[]> {
   const result = await query<SessionListRow>(
-    `select id, prompt, status, created_at, bugs_count, worker_count, active_workers, last_event_at, case_counts
-       from qa_sessions
-      where owner_id = $1 and parent_id is null
-      order by created_at desc`,
+    `select s.id, s.prompt, s.status, s.created_at, s.bugs_count, s.worker_count, s.active_workers, s.last_event_at, s.case_counts,
+            s.tokens_in + coalesce(c.tokens_in, 0) as tokens_in,
+            s.tokens_out + coalesce(c.tokens_out, 0) as tokens_out,
+            s.llm_calls + coalesce(c.llm_calls, 0) as llm_calls
+       from qa_sessions s
+       left join lateral (
+         select sum(tokens_in) as tokens_in, sum(tokens_out) as tokens_out, sum(llm_calls) as llm_calls
+           from qa_sessions
+          where parent_id = s.id
+       ) c on true
+      where s.owner_id = $1 and s.parent_id is null
+      order by s.created_at desc`,
     [ownerId],
   );
-  return result.rows.map((row) => ({
-    id: row.id,
-    prompt: row.prompt,
-    status: row.status,
-    createdAt: row.created_at.getTime(),
-    bugs: row.bugs_count,
-    workerCount: row.worker_count,
-    activeWorkers: row.active_workers,
-    lastEventAt: (row.last_event_at ?? row.created_at).getTime(),
-    caseCounts: row.case_counts ?? undefined,
-  }));
+  const pricing = llmPricing();
+  return result.rows.map((row) => {
+    const calls = Number(row.llm_calls) || 0;
+    const usage = calls ? { input: Number(row.tokens_in) || 0, output: Number(row.tokens_out) || 0, calls } : undefined;
+    return {
+      id: row.id,
+      prompt: row.prompt,
+      status: row.status,
+      createdAt: row.created_at.getTime(),
+      bugs: row.bugs_count,
+      workerCount: row.worker_count,
+      activeWorkers: row.active_workers,
+      lastEventAt: (row.last_event_at ?? row.created_at).getTime(),
+      caseCounts: row.case_counts ?? undefined,
+      usage,
+      cost: estimateCost(usage, pricing),
+    };
+  });
 }
 
 export async function listFindings(ownerId: string): Promise<FindingSummary[]> {
@@ -309,6 +336,8 @@ export async function stopSession(id: string, ownerId?: string): Promise<boolean
       }
       await saveSession(session);
     }
+    // No worker will reach orchestration's cleanup, so discard the test account here.
+    await deleteRunCredentials(id).catch(() => {});
   }
   return true;
 }
@@ -325,6 +354,7 @@ export async function markSessionError(id: string, message: string) {
   }
   blockUnfinished(session, message);
   await saveSession(session);
+  await deleteRunCredentials(id).catch(() => {});
 }
 
 export async function enqueueRun(sessionId: string, ownerId: string) {
@@ -385,6 +415,8 @@ export async function jobCancelRequested(id: string): Promise<boolean> {
   return result.rows[0]?.cancel_requested === true;
 }
 
+let lastCredentialPurge = 0;
+
 async function reapStaleJobs() {
   const stale = await query<{ session_id: string }>(
     `update qa_jobs
@@ -401,6 +433,14 @@ async function reapStaleJobs() {
       console.error("Could not mark a stale session as failed", error);
     });
   }
+  // Safety net, at most once a minute: test-account credentials never outlive their run, even if cleanup was missed.
+  if (Date.now() - lastCredentialPurge < 60_000) return;
+  lastCredentialPurge = Date.now();
+  await query(
+    `delete from qa_run_credentials c
+      where c.created_at < now() - interval '1 day'
+         or not exists (select 1 from qa_sessions s where s.id = c.session_id and s.status = 'running')`,
+  ).catch((error) => console.error("Could not purge expired test-account credentials", error));
 }
 
 export async function getUserUsage(ownerId: string): Promise<{ runsToday: number; activeRuns: number }> {

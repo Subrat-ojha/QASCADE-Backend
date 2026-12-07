@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import type { TokenUsage } from "./types";
 
 export type ToolCall = { id: string; function: { name: string; arguments: string } };
 
@@ -12,11 +13,15 @@ export type ChatMessage = {
 const BASE_URL = process.env.LLM_BASE_URL || "https://opencode.ai/inference/go/openai/v1";
 const MODEL = process.env.LLM_MODEL || "glm-5.3-flash";
 
+export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, calls: 0 });
+
 export async function chat(
   messages: ChatMessage[],
   tools: unknown[],
   sessionId: string,
   signal: AbortSignal,
+  /** Accumulates the token usage the provider reports, for cost estimates. */
+  usage?: TokenUsage,
 ): Promise<ChatMessage> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${BASE_URL}/chat/completions`, {
@@ -31,7 +36,14 @@ export async function chat(
       body: JSON.stringify({ model: MODEL, messages, tools }),
     });
     if (res.ok) {
-      const message = (await res.json()).choices?.[0]?.message;
+      const data = await res.json();
+      const reported = data.usage;
+      if (usage && reported && typeof reported === "object") {
+        usage.input += Number(reported.prompt_tokens) || 0;
+        usage.output += Number(reported.completion_tokens) || 0;
+        usage.calls++;
+      }
+      const message = data.choices?.[0]?.message;
       if (!message) throw new Error("The model returned an empty response.");
       return message;
     }

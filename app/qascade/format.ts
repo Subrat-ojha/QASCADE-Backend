@@ -64,3 +64,14 @@ export function countCases(session: Session): CaseCounts | undefined {
   for (const tests of groups) for (const test of tests) { counts.total++; counts[test.status]++; }
   return counts;
 }
+
+/** US dollars for a cost estimate: two decimals, or "<$0.01" for tiny non-zero amounts. */
+export function formatCost(value: number) {
+  if (value > 0 && value < 0.01) return "<$0.01";
+  return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Compact token count, e.g. 950, 12.4K, 4.1M. */
+export function formatTokens(value: number) {
+  return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}

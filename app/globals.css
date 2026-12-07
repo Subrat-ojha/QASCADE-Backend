@@ -1,69 +1,69 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "./qascade/theme.css";
+@import "./shadcn.css";
+
+@custom-variant dark (&:is(.dark *));
 
 @layer base {
   html, body { height: 100%; }
-  body { background: rgb(var(--c-canvas)); color: rgb(var(--c-ink-900)); font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif; font-size: 13px; font-feature-settings: 'cv11', 'ss01'; }
-  *, ::before, ::after { border-color: rgb(var(--c-line)); }
+  body { background: var(--background); color: var(--foreground); font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; font-feature-settings: 'cv11', 'ss01'; }
+  *, ::before, ::after { border-color: var(--border); }
   ::selection { background: rgb(var(--c-brand-200)); color: rgb(var(--c-ink-900)); }
   button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
   button:not(:disabled), select { cursor: pointer; }
-  :focus-visible { outline: 2px solid rgb(var(--c-brand-500)); outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  [data-slot]:focus-visible { outline: none; }
   #main-scroll:focus { outline: none; }
   input, textarea, select { color: inherit; }
-  input::placeholder, textarea::placeholder { color: rgb(var(--c-ink-400)); opacity: 1; }
-  select option { background: rgb(var(--c-surface)); color: rgb(var(--c-ink-900)); }
+  input::placeholder, textarea::placeholder { color: var(--muted-foreground); opacity: 1; }
+  select option { background: var(--popover); color: var(--popover-foreground); }
 }
 
 @layer components {
   .glass { background: rgb(var(--c-surface) / .94); border-color: rgb(var(--c-line)); backdrop-filter: blur(12px); }
   .glass-strong { background: rgb(var(--c-surface)); border-color: rgb(var(--c-line)); box-shadow: var(--q-shadow-pop); }
   .glass-dark { background: rgb(var(--c-navy-900)); }
-  .glass-scrim { background: rgb(6 22 24 / .48); backdrop-filter: blur(2px); }
-  .card { @apply rounded-lg border bg-surface shadow-card; }
-  .card-header { @apply flex min-h-11 items-center justify-between gap-3 border-b px-4 py-2; }
-  .card-title { @apply text-[13px] font-semibold text-ink-900; }
-  .label { @apply mb-1.5 block text-xs font-medium text-ink-700; }
-  .input { @apply h-9 w-full rounded-md border bg-surface px-3 text-[13px] text-ink-900 transition-colors focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:cursor-not-allowed disabled:opacity-60; }
-  .textarea { @apply w-full resize-y rounded-md border bg-surface px-3 py-2.5 text-[13px] leading-relaxed text-ink-900 transition-colors focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20; }
-  .table-base { @apply w-full text-left text-[13px]; }
-  .table-base thead th { @apply h-9 whitespace-nowrap border-b bg-subtle px-3 text-2xs font-semibold uppercase tracking-wide text-ink-500; }
-  .table-base tbody td { @apply h-11 border-b px-3 py-2 text-ink-700; }
+  .dark .glass-dark { border-right: 1px solid rgb(var(--c-line)); }
+  .glass-scrim { background: rgb(7 9 12 / .45); backdrop-filter: blur(2px); }
+  /* Legacy class names, restyled to match shadcn/ui (Card, Input, Textarea, Table). */
+  .card { @apply rounded-xl border bg-card text-card-foreground shadow-xs; }
+  .card-header { @apply flex min-h-12 items-center justify-between gap-3 border-b px-4 py-2.5; }
+  .card-title { @apply text-sm font-semibold; }
+  .label { @apply mb-2 block text-sm leading-none font-medium; }
+  .input { @apply h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30; }
+  .textarea { @apply w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm leading-relaxed shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30; }
+  .table-base { @apply w-full caption-bottom text-left text-sm; }
+  .table-base thead th { @apply h-10 whitespace-nowrap border-b px-3 text-xs font-medium text-muted-foreground; }
+  .table-base tbody td { @apply h-12 border-b px-3 py-2; }
   .table-base thead th:first-child, .table-base tbody td:first-child { @apply pl-4; }
   .table-base thead th:last-child, .table-base tbody td:last-child { @apply pr-4; }
   .table-base tbody tr:last-child td { @apply border-b-0; }
-  .table-base .col-actions { @apply sticky right-0 z-1 bg-surface; box-shadow: -8px 0 8px -8px rgb(6 22 24 / .18); }
-  .table-base thead th.col-actions { @apply bg-subtle; }
-  .table-base tbody tr.row-link:hover td, .table-base tbody tr.row-link:hover .col-actions { @apply bg-subtle; }
+  .table-base .col-actions { @apply sticky right-0 z-1 bg-card; box-shadow: -8px 0 8px -8px rgb(0 0 0 / .18); }
+  .table-base thead th.col-actions { @apply bg-card; }
+  .table-base tbody tr:hover td, .table-base tbody tr:hover .col-actions { @apply bg-muted/50; }
   .table-base tbody tr.row-link { @apply cursor-pointer; }
-  .kbd { @apply inline-flex h-5 items-center rounded border bg-surface px-1.5 font-mono text-2xs text-ink-500; }
+  .kbd { @apply inline-flex h-5 items-center rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground; }
   .tip { position: relative; }
-  .tip:hover::after, .tip:focus-visible::after { content: attr(data-tip); @apply pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded bg-ink-900 px-1.5 py-1 text-2xs font-medium text-surface; }
-  .scroll-thin { scrollbar-width: thin; scrollbar-color: rgb(var(--c-slate-300)) transparent; }
+  .tip:hover::after, .tip:focus-visible::after { content: attr(data-tip); @apply pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs text-background; }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   .scroll-dark { scrollbar-width: thin; scrollbar-color: rgb(var(--c-navy-700)) transparent; }
   .ai-mark { display: inline-block; flex-shrink: 0; }
   .ai-mark rect { fill: var(--ai-dot); transform-box: fill-box; transform-origin: center; }
   .dark .ai-mark rect { fill: var(--ai-dot-dark); }
   .ai-mark.ai-live rect { animation: dot-grid 1.2s ease-in-out infinite; }
   .bg-ai-600 .ai-mark rect, .bg-brand-600 .ai-mark rect, .bg-navy-900 .ai-mark rect, .bg-ink-900 .ai-mark rect { fill: #fff; }
+  .dark .bg-ink-900 .ai-mark rect { fill: rgb(var(--c-ai-600)); }
   .glass-dark .ai-mark rect { fill: var(--ai-dot-dark); }
 }
 
-.qascade-shell { width: 100%; height: 100dvh; min-width: 0; }
-.workspace-sidebar { position: relative; z-index: 40; width: 232px; transition: width 160ms ease; }
-.workspace-sidebar.is-compact { width: 72px; }
-.sidebar-scrim { display: none; }
-.skip-link { position: fixed; z-index: 100; top: -80px; left: 16px; border-radius: 8px; padding: 10px 16px; background: rgb(var(--c-surface)); color: rgb(var(--c-ink-900)); box-shadow: var(--q-shadow-pop); }
+.skip-link { position: fixed; z-index: 100; top: -80px; left: 16px; border-radius: 8px; padding: 10px 16px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--q-shadow-pop); }
 .skip-link:focus { top: 12px; }
-.sidebar-link:focus-visible { outline-color: rgb(var(--c-brand-300)); outline-offset: -2px; }
-.media-frame { background: rgb(var(--c-subtle)); }
+.media-frame { background: var(--muted); }
 .media-frame video, .media-frame img { max-width: 100%; object-fit: contain; }
 .theme-light { color-scheme: light; }
 
 @media (max-width: 767px) {
-  .workspace-sidebar, .workspace-sidebar.is-compact { position: fixed; inset: 0 auto 0 0; width: 232px; transform: translateX(-100%); transition: transform 160ms ease; }
-  .workspace-sidebar.is-open { transform: translateX(0); }
-  .sidebar-scrim { position: fixed; display: block; inset: 0; z-index: 35; background: rgb(6 22 24 / .48); }
   .table-base thead th, .table-base tbody td { @apply px-2; }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { FindingSummary, RunOptions, RuntimeInfo, Session, SessionSummary } from "@/lib/types";
+import type { FindingSummary, JiraIssueLink, RunCredentials, RunOptions, RuntimeInfo, Session, SessionSummary } from "@/lib/types";
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...init });
@@ -106,17 +106,33 @@ export function useFindings() {
   return { findings: resource.data ?? [], loading: resource.loading, error: resource.error, refresh: resource.refresh };
 }
 
-export function createRun(prompt: string, options?: RunOptions, files: File[] = []) {
+export function createRun(prompt: string, options?: RunOptions, files: File[] = [], credentials?: RunCredentials) {
   if (files.length) {
     const form = new FormData();
     form.set("prompt", prompt);
     if (options) form.set("options", JSON.stringify(options));
+    if (credentials) form.set("credentials", JSON.stringify(credentials));
     for (const file of files) form.append("fixtures", file, file.name);
     return requestJson<{ id: string }>("/api/sessions", { method: "POST", body: form });
   }
-  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options }) });
+  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options, credentials }) });
+}
+
+/** Sends an instruction to the running agents; workerId targets one worker, otherwise all of them. */
+export function sendGuidance(id: string, text: string, workerId?: string) {
+  return requestJson<{ id: number }>(`/api/sessions/${encodeURIComponent(id)}/guidance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...(workerId && { workerId }) }) });
 }
 
 export function stopRun(id: string) {
   return requestJson<{ stopped: boolean }>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+
+const jiraPath = (sessionId: string, bugId: number) => `/api/sessions/${encodeURIComponent(sessionId)}/bugs/${bugId}/jira`;
+
+export function getJiraIssue(sessionId: string, bugId: number, signal?: AbortSignal) {
+  return requestJson<{ configured: boolean; projectKey?: string; issue: JiraIssueLink | null }>(jiraPath(sessionId, bugId), { signal });
+}
+
+export function createJiraIssue(sessionId: string, bugId: number) {
+  return requestJson<{ issue: JiraIssueLink; existing?: boolean; attachmentError?: string; warning?: string }>(jiraPath(sessionId, bugId), { method: "POST" });
 }

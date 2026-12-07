@@ -1,21 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Camera, Download, Eye, Film, PlayCircle, Radar, Search, Terminal } from "lucide-react";
+import { Camera, ChevronRight, Download, Film, PlayCircle, Plus, RotateCcw, Search, Terminal } from "lucide-react";
+import { cn } from "cn";
 import type { Session, SessionStatus } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
 import { artifactUrl, countCases, formatDate, formatDuration, relativeTime, runHref, runTitle, targetLabel } from "./format";
 import RunMedia from "./RunMedia";
-import { Button } from "./components/ui/Button";
 import { StatusBadge } from "./components/ui/Badge";
-import { Card, EmptyState, KeyValue, PageHeader, Select, Tabs } from "./components/ui/Primitives";
+import { EmptyState, KeyValue, PageHeader } from "./components/ui/Primitives";
 import { Drawer } from "./components/ui/Overlay";
 import { ErrorState, LoadingState } from "./components/ui/Feedback";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type DetailTab = "summary" | "screenshots" | "recording" | "logs";
 const statuses: SessionStatus[] = ["running", "complete", "stopped", "error"];
+
+function Count({ value, active }: { value: number; active?: boolean }) {
+  return <span className={cn("rounded-full px-1.5 text-[11px] font-semibold tabular-nums", active ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}>{value}</span>;
+}
 
 export default function Executions() {
   const router = useRouter();
@@ -31,6 +43,7 @@ export default function Executions() {
   for (const session of workspace.sessions) counts[session.status]++;
   const search = query.trim().toLowerCase();
   const rows = workspace.sessions.filter((session) => (tab === "all" || session.status === tab) && (tracking === "all" || (tracking === "tracked" ? !!session.caseCounts : !session.caseCounts)) && (!search || `${session.id} ${session.prompt} ${targetLabel(session.prompt)} ${session.status}`.toLowerCase().includes(search)));
+  const open = (id: string) => { setOpenId(id); setDetailTab("summary"); };
 
   function closeDrawer() {
     setOpenId(null);
@@ -41,28 +54,149 @@ export default function Executions() {
     }
   }
 
+  const stats = [
+    { label: "All runs", value: counts.all, tone: "bg-muted-foreground/40" },
+    { label: "Running", value: counts.running, tone: "bg-primary" },
+    { label: "Completed", value: counts.complete, tone: "bg-emerald-500" },
+    { label: "Run errors", value: counts.error, tone: "bg-destructive" },
+  ];
+
   return <>
-    <PageHeader title="Executions" description="Real browser exploration sessions, their worker plans, case outcomes and retained evidence." actions={<Button variant="primary" size="md" icon={Radar} onClick={() => router.push("/exploration")}>New exploration</Button>} />
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 my-4">{[{ label: "Run errors", value: counts.error }, { label: "Running", value: counts.running }, { label: "Completed", value: counts.complete }, { label: "All executions", value: counts.all }].map((stat) => <div key={stat.label} className="card px-4 py-3"><div className="text-xs text-ink-500">{stat.label}</div><div className="mt-1 text-[20px] font-semibold tabular-nums">{workspace.loading && !workspace.sessions.length ? "—" : stat.value}</div></div>)}</div>
-    <Card className="overflow-hidden"><div className="px-4 pt-1"><Tabs value={tab} onChange={setTab} tabs={[{ value: "all", label: "All", count: counts.all }, { value: "running", label: "Running", count: counts.running }, { value: "complete", label: "Completed", count: counts.complete }, { value: "stopped", label: "Stopped", count: counts.stopped }, { value: "error", label: "Run error", count: counts.error }]} /></div><div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-line"><div className="relative w-72"><Search className="size-3.5 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" /><input aria-label="Search sessions" className="input pl-8 h-8" placeholder="Search brief, target, ID or status" value={query} onChange={(event) => setQuery(event.target.value)} /></div><Select aria-label="Case tracking filter" className="w-48" value={tracking} onChange={(event) => setTracking(event.target.value)}><option value="all">All case tracking</option><option value="tracked">Tracked case outcomes</option><option value="legacy">Legacy / unknown</option></Select><p className="ml-auto text-2xs text-ink-400">Completed describes the session lifecycle, not a passing result.</p></div>
-      {workspace.error ? <ErrorState message={workspace.error} onRetry={workspace.refresh} /> : workspace.loading && !workspace.sessions.length ? <LoadingState label="Loading executions…" /> : <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Run</th><th>Target / brief</th><th>Status</th><th>Case outcomes</th><th>Workers</th><th>Findings</th><th>Started</th><th className="text-right">Details</th></tr></thead><tbody>{rows.map((session) => <tr key={session.id}><td className="font-mono text-xs text-ink-500"><button type="button" className="text-brand-700 hover:underline" onClick={() => { setOpenId(session.id); setDetailTab("summary"); }}>{session.id.slice(0, 12)}</button></td><td className="max-w-[280px]"><button type="button" className="block w-full text-left" onClick={() => { setOpenId(session.id); setDetailTab("summary"); }}><span className="block font-medium text-ink-900 truncate">{runTitle(session.prompt)}</span><span className="block text-2xs text-ink-400 truncate">{session.prompt}</span></button></td><td><StatusBadge status={session.status} /></td><td className="text-xs tabular-nums">{session.caseCounts ? <><div>{session.caseCounts.passed} passed · {session.caseCounts.failed} failed</div><div className="text-2xs text-ink-400">{session.caseCounts.total} total · {session.caseCounts.blocked} blocked · {session.caseCounts.pending + session.caseCounts.running} unresolved · {session.caseCounts.not_applicable} not applicable</div></> : <span className="text-ink-400">Unknown · legacy history</span>}</td><td className="tabular-nums text-xs">{session.workerCount}<span className="block text-2xs text-ink-400">{session.activeWorkers} active</span></td><td className="tabular-nums">{session.bugs}</td><td className="text-ink-500 whitespace-nowrap">{relativeTime(session.createdAt)}</td><td className="text-right"><Button size="xs" icon={Eye} onClick={() => { setOpenId(session.id); setDetailTab("summary"); }}>Details</Button></td></tr>)}</tbody></table>{!rows.length && <EmptyState icon={PlayCircle} title={workspace.sessions.length ? "No sessions match these filters" : "No executions yet"} body={workspace.sessions.length ? "Try another search or status filter." : "Start an exploration to create a session."} />}</div>}
+    <PageHeader title="Executions" description="Every test run with its agent plan, case outcomes and kept evidence." actions={<Button asChild><Link href="/exploration"><Plus />New test run</Link></Button>} />
+    <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {stats.map((stat) => (
+        <div key={stat.label} className="rounded-xl border bg-card px-4 py-3.5 shadow-xs">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn("size-2 rounded-full", stat.tone)} />{stat.label}</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{workspace.loading && !workspace.sessions.length ? "—" : stat.value}</div>
+        </div>
+      ))}
+    </div>
+    <Card className="gap-0 overflow-hidden py-0">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+        <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+          <TabsList>
+            {([["all", "All"], ["running", "Running"], ["complete", "Completed"], ["stopped", "Stopped"], ["error", "Errors"]] as const).map(([value, label]) => (
+              <TabsTrigger key={value} value={value} className="gap-1.5">{label}<Count value={counts[value]} active={tab === value} /></TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <div className="relative w-full sm:w-64"><Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search runs" className="h-8 pl-8" placeholder="Search brief, target or ID" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+        <Select value={tracking} onValueChange={setTracking}>
+          <SelectTrigger size="sm" className="w-48" aria-label="Case tracking filter"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">All case tracking</SelectItem><SelectItem value="tracked">Tracked case outcomes</SelectItem><SelectItem value="legacy">Older / unknown</SelectItem></SelectContent>
+        </Select>
+        <p className="ml-auto hidden text-xs text-muted-foreground xl:block">Completed describes the run lifecycle, not a pass.</p>
+      </div>
+      {workspace.error ? <div className="p-4"><ErrorState message={workspace.error} onRetry={workspace.refresh} /></div> : workspace.loading && !workspace.sessions.length ? <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map((key) => <Skeleton key={key} className="h-12 w-full" />)}</div> : <>
+        <Table>
+          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-4">Run</TableHead><TableHead>Status</TableHead><TableHead>Case outcomes</TableHead><TableHead className="text-right">Agents</TableHead><TableHead className="text-right">Findings</TableHead><TableHead>Started</TableHead><TableHead className="w-10 pr-4" /></TableRow></TableHeader>
+          <TableBody>
+            {rows.map((session) => (
+              <TableRow key={session.id} className="cursor-pointer" onClick={() => open(session.id)}>
+                <TableCell className="max-w-[340px] pl-4">
+                  <button type="button" className="block w-full text-left outline-none focus-visible:underline" onClick={(event) => { event.stopPropagation(); open(session.id); }}>
+                    <span className="block truncate font-medium">{runTitle(session.prompt)}</span>
+                    <span className="block truncate text-xs text-muted-foreground"><span className="font-mono">{session.id.slice(0, 12)}</span> · {targetLabel(session.prompt)}</span>
+                  </button>
+                </TableCell>
+                <TableCell><StatusBadge status={session.status} /></TableCell>
+                <TableCell className="text-xs">
+                  {session.caseCounts ? <>
+                    <div className="flex items-center gap-2 tabular-nums"><span className="text-emerald-700 dark:text-emerald-400">{session.caseCounts.passed} passed</span><span className="text-red-700 dark:text-red-400">{session.caseCounts.failed} failed</span></div>
+                    <div className="text-muted-foreground tabular-nums">{session.caseCounts.total} total · {session.caseCounts.blocked} blocked · {session.caseCounts.pending + session.caseCounts.running} open</div>
+                  </> : <span className="text-muted-foreground">Unknown (older run)</span>}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{session.workerCount}<span className="block text-xs text-muted-foreground">{session.activeWorkers} active</span></TableCell>
+                <TableCell className="text-right tabular-nums">{session.bugs}</TableCell>
+                <TableCell className="text-muted-foreground">{relativeTime(session.createdAt)}</TableCell>
+                <TableCell className="pr-4"><ChevronRight className="size-4 text-muted-foreground" /></TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {!rows.length && <EmptyState icon={PlayCircle} title={workspace.sessions.length ? "No runs match these filters" : "No runs yet"} body={workspace.sessions.length ? "Try another search or status filter." : "Start a test run to see it here."} action={!workspace.sessions.length && <Button asChild><Link href="/exploration">New test run</Link></Button>} />}
+      </>}
     </Card>
     <ExecutionDrawer id={openId} tab={detailTab} setTab={setDetailTab} onClose={closeDrawer} />
   </>;
 }
 
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section><h3 className="mb-2 text-sm font-semibold">{title}</h3>{children}</section>;
+}
+
 function ExecutionDrawer({ id, tab, setTab, onClose }: { id: string | null; tab: DetailTab; setTab: (value: DetailTab) => void; onClose: () => void }) {
-  const router = useRouter();
   const { session, loading, error, refresh } = useSession(id);
   const counts = session ? countCases(session) : undefined;
   const screenshots = session?.events.filter((event) => event.type === "step" && !!event.screenshot) ?? [];
   const lastEventAt = session?.events.reduce((latest, event) => Math.max(latest, event.at), session.createdAt) ?? 0;
-  return <Drawer open={id !== null} width="w-[720px]" onClose={onClose} title={session ? runTitle(session.prompt) : "Session details"} subtitle={session ? <span className="flex flex-wrap items-center gap-2"><span className="font-mono">{session.id}</span>·{formatDate(session.createdAt)}<StatusBadge status={session.status} /></span> : id} footer={session ? <><Button onClick={() => router.push(`/exploration?from=${encodeURIComponent(session.id)}`)}>Reuse brief / new session</Button><Button variant="primary" onClick={() => router.push(runHref(session.parentId ?? session.id))}>Open workspace</Button></> : undefined}>
-    {loading && !session ? <LoadingState label="Loading session details…" /> : error ? <ErrorState message={error} onRetry={refresh} /> : session ? <><div className="px-5"><Tabs value={tab} onChange={setTab} tabs={[{ value: "summary", label: "Details" }, { value: "screenshots", label: "Screenshots", count: screenshots.length }, { value: "recording", label: "Recordings" }, { value: "logs", label: "Activity", count: session.events.length }]} /></div><div className="p-5">{tab === "summary" && <div className="space-y-5"><dl className="grid grid-cols-2 md:grid-cols-3 gap-4"><KeyValue label="Target">{targetLabel(session.prompt)}</KeyValue><KeyValue label="Lifecycle"><StatusBadge status={session.status} /></KeyValue><KeyValue label="Workers">{session.workers?.length ?? "Legacy session"}</KeyValue><KeyValue label="Tracked cases">{counts?.total ?? "Unknown"}</KeyValue><KeyValue label="Passed / failed">{counts ? `${counts.passed} / ${counts.failed}` : "Unknown"}</KeyValue><KeyValue label="Reported findings">{session.bugs.length}</KeyValue><KeyValue label="Recorded activity span">{formatDuration((lastEventAt - session.createdAt) / 1000)}</KeyValue><KeyValue label="Blocked / unresolved">{counts ? `${counts.blocked} / ${counts.pending + counts.running}` : "Unknown"}</KeyValue><KeyValue label="Not applicable">{counts?.not_applicable ?? "Unknown"}</KeyValue></dl><div><h3 className="text-xs font-semibold text-ink-900 mb-2">Testing brief</h3><p className="text-xs text-ink-600 whitespace-pre-wrap break-words">{session.prompt}</p></div>{session.summary && <div><h3 className="text-xs font-semibold text-ink-900 mb-2">Recorded summary</h3><p className="text-xs text-ink-600 whitespace-pre-wrap break-words">{session.summary}</p></div>}{session.workers && <div><h3 className="text-xs font-semibold text-ink-900 mb-2">Specialist workers</h3>{session.workers.length ? <ul className="space-y-2">{session.workers.map((worker) => <li key={worker.id} className="rounded-md border border-line p-3"><div className="flex items-center gap-2"><span className="font-medium text-xs text-ink-900 flex-1">{worker.name}</span><StatusBadge status={worker.status} /></div>{worker.scope && <p className="text-xs text-ink-500 mt-2 whitespace-pre-wrap">{worker.scope}</p>}<p className="mt-2 text-2xs text-ink-400">{worker.testCases.length} cases · {worker.bugs} reported findings</p>{worker.summary && <p className="mt-2 text-xs text-ink-500 whitespace-pre-wrap">{worker.summary}</p>}{worker.status !== "queued" && <div className="flex gap-3 mt-2"><button type="button" onClick={() => setTab("recording")} className="text-xs text-brand-700">View worker recordings</button>{worker.status !== "running" && <a href={artifactUrl(worker.id, "report.md")} download className="text-xs text-brand-700">Download worker report</a>}</div>}</li>)}</ul> : <p className="text-xs text-ink-400">{session.status === "running" ? "The worker plan is being prepared." : "No workers were planned."}</p>}</div>}<div className="grid grid-cols-3 gap-2"><Button icon={Camera} onClick={() => setTab("screenshots")}>Screenshots</Button><Button icon={Film} onClick={() => setTab("recording")}>Recordings</Button><Button icon={Terminal} onClick={() => setTab("logs")}>Activity</Button></div>{session.status !== "running" && <a href={artifactUrl(session.id, "report.md")} download className="inline-flex items-center gap-2 text-xs text-brand-700"><Download className="size-3.5" />Download Markdown report</a>}<p className="text-2xs text-ink-400">Case completion is not a pass result. Reported findings require evidence review.</p></div>}
-      {tab === "screenshots" && (screenshots.length ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{screenshots.map((event, index) => event.type === "step" && event.screenshot ? <figure key={`${event.at}-${index}`} className="rounded-md border border-line overflow-hidden"><a href={artifactUrl(event.workerId ?? session.id, event.screenshot)} target="_blank" rel="noreferrer"><img src={artifactUrl(event.workerId ?? session.id, event.screenshot)} alt={event.label} loading="lazy" className="w-full h-40 object-contain bg-subtle" /></a><figcaption className="px-2.5 py-2 border-t border-line text-2xs text-ink-500"><span className="block">{event.label}</span><span>{event.workerName ?? session.workerName ?? "Session"} · {formatDate(event.at)}</span></figcaption></figure> : null)}</div> : <EmptyState icon={Camera} title="No screenshots recorded" body="Only screenshots attached to actual step events are shown." />)}
-      {tab === "recording" && <ExecutionRecordings session={session} />}
-      {tab === "logs" && (session.events.length ? <div className="rounded-md bg-navy-950 text-[12px] font-mono p-3 overflow-x-auto scroll-dark leading-relaxed space-y-3">{session.events.map((event, index) => <div key={`${event.at}-${index}`}><div className="flex gap-3 text-navy-400"><span>{formatDate(event.at)}</span><span>{event.workerName ?? event.workerId ?? "Session"}</span><span className={event.type === "error" ? "text-red-400" : "text-sky-400"}>{event.type}</span></div><div className={event.type === "error" ? "text-red-300 whitespace-pre-wrap break-words" : "text-slate-200 whitespace-pre-wrap break-words"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-teal-300">Reported finding #{event.bugId}</Link>}</div></div>)}</div> : <EmptyState icon={Terminal} title="No activity recorded" />)}
-    </div></> : null}
+  return <Drawer
+    open={id !== null}
+    width="w-[760px]"
+    onClose={onClose}
+    title={session ? runTitle(session.prompt) : "Run details"}
+    subtitle={session ? <span className="flex flex-wrap items-center gap-2"><StatusBadge status={session.status} /><span className="font-mono">{session.id}</span>·<span>{formatDate(session.createdAt)}</span></span> : id}
+    footer={session ? <><Button variant="outline" asChild><Link href={`/exploration?from=${encodeURIComponent(session.id)}`}><RotateCcw />Reuse brief</Link></Button><Button asChild><Link href={runHref(session.parentId ?? session.id)}>Open live view</Link></Button></> : undefined}
+  >
+    {loading && !session ? <LoadingState label="Loading run details…" /> : error ? <div className="p-5"><ErrorState message={error} onRetry={refresh} /></div> : session ? <>
+      <div className="sticky top-0 z-10 border-b bg-background px-5 py-2.5">
+        <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)}>
+          <TabsList>
+            <TabsTrigger value="summary">Details</TabsTrigger>
+            <TabsTrigger value="screenshots" className="gap-1.5"><Camera />Screenshots<Count value={screenshots.length} active={tab === "screenshots"} /></TabsTrigger>
+            <TabsTrigger value="recording"><Film />Recordings</TabsTrigger>
+            <TabsTrigger value="logs" className="gap-1.5"><Terminal />Activity<Count value={session.events.length} active={tab === "logs"} /></TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      <div className="p-5">
+        {tab === "summary" && <div className="space-y-6">
+          <dl className="grid grid-cols-2 gap-4 rounded-lg border bg-muted/30 p-4 md:grid-cols-3">
+            <KeyValue label="Target">{targetLabel(session.prompt)}</KeyValue>
+            <KeyValue label="Status"><StatusBadge status={session.status} /></KeyValue>
+            <KeyValue label="Agents">{session.workers?.length ?? "Single browser (older run)"}</KeyValue>
+            <KeyValue label="Tracked cases">{counts?.total ?? "Unknown"}</KeyValue>
+            <KeyValue label="Passed / failed">{counts ? `${counts.passed} / ${counts.failed}` : "Unknown"}</KeyValue>
+            <KeyValue label="Findings">{session.bugs.length}</KeyValue>
+            <KeyValue label="Activity span">{formatDuration((lastEventAt - session.createdAt) / 1000)}</KeyValue>
+            <KeyValue label="Blocked / open">{counts ? `${counts.blocked} / ${counts.pending + counts.running}` : "Unknown"}</KeyValue>
+            <KeyValue label="Not applicable">{counts?.not_applicable ?? "Unknown"}</KeyValue>
+          </dl>
+          <Section title="Testing brief"><p className="rounded-lg border bg-card p-3 text-sm break-words whitespace-pre-wrap text-muted-foreground">{session.prompt}</p></Section>
+          {session.summary && <Section title="Summary"><p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">{session.summary}</p></Section>}
+          {session.workers && <Section title="Agents">
+            {session.workers.length ? <ul className="space-y-2">{session.workers.map((worker) => (
+              <li key={worker.id} className="rounded-lg border bg-card p-3">
+                <div className="flex items-center gap-2"><span className="flex-1 text-sm font-medium">{worker.name}</span><StatusBadge status={worker.status} /></div>
+                {worker.scope && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{worker.scope}</p>}
+                <p className="mt-2 text-xs text-muted-foreground">{worker.testCases.length} cases · {worker.bugs} findings</p>
+                {worker.summary && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{worker.summary}</p>}
+                {worker.status !== "queued" && <div className="mt-2 flex gap-1"><Button variant="ghost" size="xs" onClick={() => setTab("recording")}><Film />Recordings</Button>{worker.status !== "running" && <Button variant="ghost" size="xs" asChild><a href={artifactUrl(worker.id, "report.md")} download><Download />Agent report</a></Button>}</div>}
+              </li>
+            ))}</ul> : <p className="text-sm text-muted-foreground">{session.status === "running" ? "The agent plan is being prepared." : "No agents were planned."}</p>}
+          </Section>}
+          {session.status !== "running" && <Button variant="outline" asChild><a href={artifactUrl(session.id, "report.md")} download><Download />Download Markdown report</a></Button>}
+          <p className="text-xs text-muted-foreground">A completed case is not a pass result. Findings need evidence review.</p>
+        </div>}
+        {tab === "screenshots" && (screenshots.length ? <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{screenshots.map((event, index) => event.type === "step" && event.screenshot ? (
+          <figure key={`${event.at}-${index}`} className="overflow-hidden rounded-lg border bg-card">
+            <a href={artifactUrl(event.workerId ?? session.id, event.screenshot)} target="_blank" rel="noreferrer"><img src={artifactUrl(event.workerId ?? session.id, event.screenshot)} alt={event.label} loading="lazy" className="h-40 w-full bg-muted object-contain" /></a>
+            <figcaption className="border-t px-3 py-2 text-xs"><span className="block truncate font-medium">{event.label}</span><span className="text-muted-foreground">{event.workerName ?? session.workerName ?? "Session"} · {formatDate(event.at)}</span></figcaption>
+          </figure>
+        ) : null)}</div> : <EmptyState icon={Camera} title="No screenshots recorded" body="Only screenshots attached to recorded steps are shown." />)}
+        {tab === "recording" && <ExecutionRecordings session={session} />}
+        {tab === "logs" && (session.events.length ? (
+          <div className="space-y-3 overflow-x-auto rounded-lg bg-neutral-950 p-4 font-mono text-xs leading-relaxed">
+            {session.events.map((event, index) => (
+              <div key={`${event.at}-${index}`}>
+                <div className="flex gap-3 text-neutral-500"><span>{formatDate(event.at)}</span><span>{event.workerName ?? event.workerId ?? "Session"}</span><span className={event.type === "error" ? "text-red-400" : event.type === "guidance" ? "text-violet-400" : "text-sky-400"}>{event.type}</span></div>
+                <div className={event.type === "error" ? "break-words whitespace-pre-wrap text-red-300" : "break-words whitespace-pre-wrap text-neutral-200"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "guidance" ? `You: ${event.text}` : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-blue-300 hover:underline">Reported finding #{event.bugId}</Link>}</div>
+              </div>
+            ))}
+          </div>
+        ) : <EmptyState icon={Terminal} title="No activity recorded" />)}
+      </div>
+    </> : null}
   </Drawer>;
 }
 
@@ -72,5 +206,18 @@ function ExecutionRecordings({ session }: { session: Session }) {
   const selectedId = selection.sessionId === session.id ? selection.workerId : "";
   const worker = workers?.find((item) => item.id === selectedId) ?? workers?.find((item) => item.status !== "queued") ?? workers?.[0];
   const child = useSession(worker && worker.status !== "queued" ? worker.id : null);
-  return <div className="space-y-3">{!!workers?.length && <div><label htmlFor="execution-recording-worker" className="label">Worker recording</label><Select id="execution-recording-worker" value={worker?.id ?? ""} onChange={(event) => setSelection({ sessionId: session.id, workerId: event.target.value })}>{workers.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.status}</option>)}</Select></div>}{session.videos.length > 0 && <RunMedia session={session} />}{workers?.length === 0 ? session.videos.length === 0 && <EmptyState icon={Film} title={session.status === "running" ? "Worker plan pending" : "No worker recordings"} /> : worker?.status === "queued" ? <EmptyState icon={Film} title="Worker queued" body="No browser has started for this worker." /> : workers ? child.error ? <ErrorState message={child.error} onRetry={child.refresh} /> : child.session ? <RunMedia key={child.session.id} session={child.session} /> : <LoadingState label="Loading worker recording…" /> : session.videos.length === 0 && <RunMedia session={session} />}</div>;
+  return <div className="space-y-3">
+    {!!workers?.length && <div className="grid gap-2">
+      <Label>Agent recording</Label>
+      <Select value={worker?.id ?? ""} onValueChange={(value) => setSelection({ sessionId: session.id, workerId: value })}>
+        <SelectTrigger className="w-full" aria-label="Agent recording"><SelectValue /></SelectTrigger>
+        <SelectContent>{workers.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}<span className="text-muted-foreground">· {item.status}</span></SelectItem>)}</SelectContent>
+      </Select>
+    </div>}
+    {session.videos.length > 0 && <RunMedia session={session} />}
+    {workers?.length === 0 ? session.videos.length === 0 && <EmptyState icon={Film} title={session.status === "running" ? "Agent plan pending" : "No agent recordings"} />
+      : worker?.status === "queued" ? <EmptyState icon={Film} title="Agent queued" body="No browser has started for this agent." />
+      : workers ? child.error ? <ErrorState message={child.error} onRetry={child.refresh} /> : child.session ? <RunMedia key={child.session.id} session={child.session} /> : <LoadingState label="Loading agent recording…" />
+      : session.videos.length === 0 && <RunMedia session={session} />}
+  </div>;
 }

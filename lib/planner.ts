@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { chat } from "./llm";
-import type { TestCase, WorkerSummary } from "./types";
+import type { TestCase, TokenUsage, WorkerSummary } from "./types";
 
-export async function planTests(prompt: string, sessionId: string, signal: AbortSignal, maxWorkers: number): Promise<WorkerSummary[]> {
+export async function planTests(prompt: string, sessionId: string, signal: AbortSignal, maxWorkers: number, usage?: TokenUsage): Promise<WorkerSummary[]> {
   const limit = Number.isFinite(maxWorkers) ? Math.max(1, Math.min(8, Math.floor(maxWorkers))) : 8;
   const reply = await chat(
     [
@@ -63,6 +63,7 @@ Keep mutating accounts independent: each worker uses its own new disposable acco
     }],
     sessionId,
     signal,
+    usage,
   );
   function fail(reason: string): never { throw new Error(`Test planning failed: ${reason}. No test results were inferred.`); }
   if (reply.tool_calls?.length !== 1 || reply.tool_calls[0]?.function?.name !== "submit_plan") fail("expected exactly one submit_plan tool call");

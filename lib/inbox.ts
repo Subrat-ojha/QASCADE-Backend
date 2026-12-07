@@ -1,4 +1,8 @@
+import type { InboxMessage } from "./types";
+
 const API = "https://api.mail.tm";
+const MAX_MESSAGES = 20;
+const MAX_TEXT = 20_000;
 
 type Json = Record<string, any>;
 
@@ -47,17 +51,33 @@ export class Inbox {
     return new Inbox(address, token, signal);
   }
 
-  async read() {
-    const messages = list(await api("/messages", this.signal, undefined, this.token)).slice(0, 5);
+  private cache = new Map<string, InboxMessage>();
+
+  /** Newest messages first, each fetched in full once and cached. */
+  async messages(): Promise<InboxMessage[]> {
+    const listed = list(await api("/messages", this.signal, undefined, this.token)).slice(0, MAX_MESSAGES);
+    const missing = listed.filter((m) => !this.cache.has(String(m.id)));
+    const full: Json[] = await Promise.all(missing.map((m) => api(`/messages/${m.id}`, this.signal, undefined, this.token)));
+    for (const m of full) {
+      const body = m.text || htmlToText((m.html ?? []).join(" "));
+      const receivedAt = Date.parse(m.createdAt);
+      this.cache.set(String(m.id), {
+        id: String(m.id),
+        from: String(m.from?.address ?? ""),
+        subject: String(m.subject ?? ""),
+        receivedAt: Number.isFinite(receivedAt) ? receivedAt : Date.now(),
+        text: String(body).trim().slice(0, MAX_TEXT),
+      });
+    }
+    return listed.map((m) => this.cache.get(String(m.id))).filter((m): m is InboxMessage => !!m);
+  }
+
+  /** Text for the model: the five newest messages. */
+  static format(messages: InboxMessage[]) {
     if (!messages.length) return "The inbox is empty. Wait a few seconds and check again.";
-    const full: Json[] = await Promise.all(
-      messages.map((m) => api(`/messages/${m.id}`, this.signal, undefined, this.token)),
-    );
-    return full
-      .map((m) => {
-        const body = m.text || htmlToText((m.html ?? []).join(" "));
-        return `From: ${m.from?.address}\nSubject: ${m.subject}\n${String(body).slice(0, 3000)}`;
-      })
+    return messages
+      .slice(0, 5)
+      .map((m) => `From: ${m.from}\nSubject: ${m.subject}\n${m.text.slice(0, 3000)}`)
       .join("\n\n---\n\n");
   }
 }

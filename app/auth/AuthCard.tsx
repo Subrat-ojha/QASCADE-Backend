@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, LockKeyhole, Mail, UserRound } from "lucide-react";
+import { ArrowRight, Loader2, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
-import { Button } from "@/app/qascade/components/ui/Button";
-import { AiIcon } from "@/app/qascade/components/ui/AiIcon";
+import { Button } from "@/components/ui/button";
+import { AuthFrame, FormMessage, IconField } from "./AuthFrame";
 
 export default function AuthCard({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [name, setName] = useState("");
@@ -18,6 +18,7 @@ export default function AuthCard({ mode }: { mode: "sign-in" | "sign-up" }) {
 
   useEffect(() => {
     let cancelled = false;
+    if (new URLSearchParams(window.location.search).get("reset") === "1") setNotice("Password updated. Sign in with your new password.");
     void authClient.getSession().then(({ data }) => {
       if (!cancelled && data?.user) window.location.assign("/overview");
     }).catch(() => {});
@@ -72,71 +73,42 @@ export default function AuthCard({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   return (
-    <div className="w-full max-w-md">
-      <div className="mb-5 flex items-center gap-3">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-brand-600 text-snow"><AiIcon className="size-6" /></span>
-        <div>
-          <div className="text-[15px] font-semibold tracking-[0.08em] text-ink-900">QASCADE</div>
-          <div className="text-[11px] text-ink-500">Browser testing workspace · private beta</div>
-        </div>
-      </div>
-
-      <div className="card p-6">
-        <h1 className="text-xl font-semibold tracking-tight text-ink-900">{isSignUp ? "Create your account" : "Sign in"}</h1>
-        <p className="mt-1 text-xs leading-relaxed text-ink-500">
-          {isSignUp ? "Runs, cases, findings and recordings are scoped to your account." : "Continue to your runs, findings and browser evidence."}
-        </p>
-
-        <form className="mt-5 space-y-3" onSubmit={submit}>
-          {isSignUp && (
-            <label className="block">
-              <span className="label">Name</span>
-              <div className="relative mt-1">
-                <UserRound className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-400" />
-                <input className="input pl-8" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />
-              </div>
-            </label>
-          )}
-          <label className="block">
-            <span className="label">Email</span>
-            <div className="relative mt-1">
-              <Mail className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-400" />
-              <input className="input pl-8" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
-            </div>
-          </label>
-          <label className="block">
-            <span className="label">Password</span>
-            <div className="relative mt-1">
-              <LockKeyhole className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-400" />
-              <input className="input pl-8" type="password" autoComplete={isSignUp ? "new-password" : "current-password"} minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required />
-            </div>
-          </label>
-          {!isSignUp && <div className="text-right"><Link href="/auth/forgot-password" className="text-[10px] text-brand-700 hover:underline">Forgot password?</Link></div>}
-
-          {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
-          {notice && <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{notice}</p>}
-
-          <Button type="submit" variant="primary" size="md" className="w-full" loading={busy} iconRight={ArrowRight} disabled={busy}>
-            {isSignUp ? "Create account" : "Sign in"}
-          </Button>
-        </form>
-
-        <div className="my-4 flex items-center gap-3 text-[10px] uppercase tracking-wide text-ink-400"><span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" /></div>
-        <Button size="md" className="w-full" onClick={() => void google()} disabled={busy}>
+    <AuthFrame
+      title={isSignUp ? "Create your account" : "Welcome back"}
+      description={isSignUp ? "Runs, cases, findings and recordings are private to your account." : "Sign in to your runs, findings and browser evidence."}
+      footer={<>{isSignUp ? "Already have an account?" : "New to the private beta?"}<Link href={isSignUp ? "/auth/sign-in" : "/auth/sign-up"} className="ml-1 font-medium text-primary hover:underline">{isSignUp ? "Sign in" : "Create an account"}</Link></>}
+    >
+      <div className="grid gap-4">
+        <Button variant="outline" className="w-full" onClick={() => void google()} disabled={busy}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z" /><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z" /><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.78.43 3.45 1.18 4.94l3.66-2.84z" /><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A10.56 10.56 0 0 0 12 1 11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.31 9.14 5.38 12 5.38z" /></svg>
           Continue with Google
         </Button>
-
-        <p className="mt-5 text-center text-xs text-ink-500">
-          {isSignUp ? "Already have an account? " : "New to the private beta? "}
-          <Link href={isSignUp ? "/auth/sign-in" : "/auth/sign-up"} className="font-medium text-brand-700 hover:underline">
-            {isSignUp ? "Sign in" : "Create an account"}
-          </Link>
-        </p>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" />or continue with email<span className="h-px flex-1 bg-border" /></div>
+        <form className="grid gap-4" onSubmit={submit}>
+          {isSignUp && <IconField id="auth-name" label="Name" icon={UserRound} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} />}
+          <IconField id="auth-email" label="Email" icon={Mail} type="email" autoComplete="email" placeholder="you@company.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <IconField
+            id="auth-password"
+            label="Password"
+            icon={LockKeyhole}
+            type="password"
+            autoComplete={isSignUp ? "new-password" : "current-password"}
+            minLength={8}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+            extra={!isSignUp && <Link href="/auth/forgot-password" className="text-xs text-muted-foreground underline-offset-4 hover:text-primary hover:underline">Forgot password?</Link>}
+          />
+          {isSignUp && <p className="-mt-2 text-xs text-muted-foreground">At least 8 characters.</p>}
+          {error && <FormMessage tone="error">{error}</FormMessage>}
+          {notice && <FormMessage tone={notice.startsWith("Password updated") ? "success" : "info"}>{notice}</FormMessage>}
+          <Button type="submit" className="w-full" disabled={busy}>
+            {busy && <Loader2 className="animate-spin" />}
+            {isSignUp ? "Create account" : "Sign in"}
+            {!busy && <ArrowRight />}
+          </Button>
+        </form>
       </div>
-
-      <p className="mt-4 text-center text-[10px] leading-relaxed text-ink-400">
-        Only test sites you are authorized to test. Runs use real browser sessions and may capture page content.
-      </p>
-    </div>
+    </AuthFrame>
   );
 }

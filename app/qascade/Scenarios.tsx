@@ -1,6 +1,8 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Copy, ExternalLink, Eye, ListChecks, Plus, Search } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink, ListChecks, Plus, Search, X } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "cn";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
@@ -8,10 +10,16 @@ import type { TestCase } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
 import { artifactUrl, caseRows, countCases, findingHref, formatDate, runHref, runTitle, type CaseRow } from "./format";
 import { Badge, ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
-import { Button } from "./components/ui/Button";
-import { ErrorState, LoadingState } from "./components/ui/Feedback";
+import { ErrorState } from "./components/ui/Feedback";
 import { Drawer } from "./components/ui/Overlay";
-import { Card, EmptyState, PageHeader, Select } from "./components/ui/Primitives";
+import { EmptyState, PageHeader } from "./components/ui/Primitives";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const STATUSES: { value: TestCase["status"]; label: string }[] = [
   { value: "pending", label: "Pending" }, { value: "running", label: "Running" },
@@ -30,7 +38,6 @@ export default function Scenarios() {
   const [worker, setWorker] = useState("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [viewKey, setViewKey] = useState<string | null>(null);
-  const [copyResult, setCopyResult] = useState<{ key: string; ok: boolean; message: string } | null>(null);
   const latestTracked = workspace.sessions.reduce<(typeof workspace.sessions)[number] | null>((latest, run) => run.caseCounts !== undefined && (!latest || run.createdAt > latest.createdAt) ? run : latest, null);
   const latest = workspace.sessions.reduce<(typeof workspace.sessions)[number] | null>((previous, run) => !previous || run.createdAt > previous.createdAt ? run : previous, null);
   const runId = params.get("session") || latestTracked?.id || latest?.id || null;
@@ -53,12 +60,10 @@ export default function Scenarios() {
     next.delete("worker");
     setWorker("all");
     setViewKey(null);
-    setCopyResult(null);
     router.replace(`/scenarios?${next}`, { scroll: false });
   }
   function closeDetails() {
     setViewKey(null);
-    setCopyResult(null);
     if (params.has("open")) {
       const next = new URLSearchParams(params.toString());
       next.delete("open");
@@ -67,45 +72,116 @@ export default function Scenarios() {
     }
   }
   async function copyCase(test: CaseRow) {
-    const key = caseKey(test);
-    setCopyResult(null);
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser context.");
       await navigator.clipboard.writeText(`QASCADE recorded test case ${test.id}\n${test.title}\nStatus: ${test.status}\nWorker: ${test.workerName}\nRun: ${test.runId}\n\nNotes:\n${test.notes || "No notes recorded."}\n\nLinked parent report IDs: ${test.bugIds?.join(", ") || "None recorded"}`);
-      setCopyResult({ key, ok: true, message: "Recorded case copied." });
+      toast.success("Case copied");
     } catch (cause) {
-      setCopyResult({ key, ok: false, message: `Could not copy. ${cause instanceof Error ? cause.message : "Check clipboard permissions and try again."}` });
+      toast.error("Could not copy", { description: cause instanceof Error ? cause.message : "Check clipboard permissions and try again." });
     }
   }
 
+  const anyFilter = q || status !== "all" || worker !== "all";
+  const stats: [string, number | undefined, string][] = [["Recorded cases", counts?.total, "bg-muted-foreground/40"], ["Passed", counts?.passed, "bg-emerald-500"], ["Failed", counts?.failed, "bg-red-500"], ["Blocked", counts?.blocked, "bg-amber-500"]];
+
   return (
     <>
-      <PageHeader eyebrow={<Badge tone="blue">QASCADE · Recorded ledger</Badge>} title="Test cases" description="Read-only cases recorded by testing workers, grouped by source worker. Statuses and notes are agent-reported observations, not a reusable or independently verified test suite." actions={<Button variant="ai" icon={Plus} onClick={() => router.push("/exploration")}>Start a new run</Button>} />
-      <div className="card mt-4 p-3 border-ai-100 space-y-2"><div className="flex flex-wrap items-center gap-3"><label htmlFor="case-ledger-run" className="text-xs font-semibold text-ink-700">Source run</label><Select id="case-ledger-run" className="flex-1 min-w-48" value={runId ?? ""} onChange={(event) => selectRun(event.target.value)}><option value="" disabled>Select a recorded run</option>{runId && !workspace.sessions.some((run) => run.id === runId) && <option value={runId}>{runId}</option>}{workspace.sessions.map((run) => <option key={run.id} value={run.id}>{runTitle(run.prompt)} · {formatDate(run.createdAt)} · {run.caseCounts ? `${run.caseCounts.total} recorded cases` : "Case tracking unavailable"} · {run.id}</option>)}</Select>{session && <Button icon={ExternalLink} onClick={() => router.push(runHref(session.id))}>View source workspace</Button>}</div><p className="text-2xs text-ink-500">Choose a run to inspect its recorded ledger. Older runs without case tracking are explicitly untracked; an empty ledger does not mean tests passed.</p></div>
+      <PageHeader title="Test cases" description="Cases recorded by agents during a run, grouped by agent. Statuses and notes are agent observations, not a reusable or independently verified suite." actions={<Button asChild><Link href="/exploration"><Plus />New test run</Link></Button>} />
+      <Card className="flex-row flex-wrap items-center gap-3 px-4 py-3">
+        <span className="text-sm font-medium">Run</span>
+        <Select value={runId ?? undefined} onValueChange={selectRun}>
+          <SelectTrigger className="min-w-56 flex-1" aria-label="Source run"><SelectValue placeholder="Select a recorded run" /></SelectTrigger>
+          <SelectContent>
+            {runId && !workspace.sessions.some((run) => run.id === runId) && <SelectItem value={runId}>{runId}</SelectItem>}
+            {workspace.sessions.map((run) => <SelectItem key={run.id} value={run.id}><span className="truncate">{runTitle(run.prompt)}</span><span className="text-muted-foreground">· {formatDate(run.createdAt)} · {run.caseCounts ? `${run.caseCounts.total} cases` : "untracked"}</span></SelectItem>)}
+          </SelectContent>
+        </Select>
+        {session && <Button variant="outline" asChild><Link href={runHref(session.id)}><ExternalLink />Open run</Link></Button>}
+        <p className="basis-full text-xs text-muted-foreground">Older runs without case tracking are shown as untracked; an empty list does not mean tests passed.</p>
+      </Card>
       {workspace.error && <div className="mt-4"><ErrorState message={workspace.error} onRetry={() => void workspace.refresh()} /></div>}
       {error && <div className="mt-4"><ErrorState message={error} onRetry={() => void refresh()} /></div>}
-      {(workspace.loading && !runId) || (loading && !session) ? <LoadingState label="Loading recorded test cases…" /> : !runId && !workspace.error ? <div className="card mt-4"><EmptyState icon={ListChecks} title="No recorded runs yet" body="Start a run to record worker activity and test cases." action={<Button variant="primary" onClick={() => router.push("/exploration")}>Start a new run</Button>} /></div> : session && <>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">{[["Recorded cases", counts?.total], ["Reported passed", counts?.passed], ["Reported failed", counts?.failed], ["Blocked", counts?.blocked]].map(([label, value]) => <div key={label} className="card px-4 py-3 flex items-center justify-between"><span className="text-xs text-ink-500">{label}</span><span className="text-[17px] font-semibold tabular-nums">{value ?? "Untracked"}</span></div>)}</div>
-        <div className="flex flex-wrap items-center gap-2 mt-4 mb-3"><div className="relative w-72"><Search className="size-3.5 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" /><input aria-label="Search recorded test cases" className="input pl-8 h-8" placeholder="Search cases, notes or workers" value={q} onChange={(event) => setQ(event.target.value)} /></div><Select aria-label="Source worker" className="w-48" value={worker} onChange={(event) => setWorker(event.target.value)}><option value="all">All workers</option>{workers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</Select><Select aria-label="Case status" className="w-40" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Any status</option>{STATUSES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>{(q || status !== "all" || worker !== "all") && <Button size="xs" variant="ghost" onClick={() => { setQ(""); setStatus("all"); setWorker("all"); }}>Clear filters</Button>}<span className="text-xs text-ink-500 ml-auto">{counts ? `${filtered.length} of ${tests.length} recorded cases` : "Case tracking unavailable"}</span></div>
+      {(workspace.loading && !runId) || (loading && !session) ? <div className="mt-4 space-y-3"><div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-[76px] rounded-xl" />)}</div><Skeleton className="h-72 rounded-xl" /></div>
+        : !runId && !workspace.error ? <Card className="mt-4"><EmptyState icon={ListChecks} title="No recorded runs yet" body="Start a run to record agent activity and test cases." action={<Button asChild><Link href="/exploration">New test run</Link></Button>} /></Card>
+        : session && <>
+        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          {stats.map(([label, value, tone]) => (
+            <div key={label} className="rounded-xl border bg-card px-4 py-3.5 shadow-xs">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn("size-2 rounded-full", tone)} />{label}</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">{value ?? <span className="text-base text-muted-foreground">Untracked</span>}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 mb-3 flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-72"><Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search recorded test cases" className="h-8 pl-8" placeholder="Search cases, notes or agents" value={q} onChange={(event) => setQ(event.target.value)} /></div>
+          <Select value={worker} onValueChange={setWorker}>
+            <SelectTrigger size="sm" className="w-48" aria-label="Agent"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All agents</SelectItem>{workers.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger size="sm" className="w-40" aria-label="Case status"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">Any status</SelectItem>{STATUSES.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+          </Select>
+          {anyFilter && <Button size="sm" variant="ghost" onClick={() => { setQ(""); setStatus("all"); setWorker("all"); }}><X />Clear</Button>}
+          <span className="ml-auto text-xs text-muted-foreground tabular-nums">{counts ? `${filtered.length} of ${tests.length} cases` : "Case tracking unavailable"}</span>
+        </div>
         <div className="space-y-3">
-          {!groups.length && <div className="card"><EmptyState icon={ListChecks} title={!counts ? "Case tracking unavailable for this run" : tests.length ? "No recorded cases match" : "No test cases recorded"} body={!counts ? "This older run has no recorded case ledger. Its findings and worker logs remain available; no pass or fail totals can be inferred." : tests.length ? "Clear or adjust the filters to see other cases." : session.status === "running" ? "Workers have not recorded test cases yet. This ledger updates as the run progresses." : "This run saved no cases. This is not a passing result."} action={<Button onClick={() => router.push(runHref(session.id))}>View source workspace</Button>} /></div>}
+          {!groups.length && <Card><EmptyState icon={ListChecks} title={!counts ? "Case tracking unavailable for this run" : tests.length ? "No cases match" : "No test cases recorded"} body={!counts ? "This older run has no recorded cases. Its findings and agent logs are still available; no pass or fail totals can be inferred." : tests.length ? "Clear or adjust the filters to see other cases." : session.status === "running" ? "Agents have not recorded test cases yet. This list updates as the run progresses." : "This run saved no cases. That is not a passing result."} action={<Button variant="outline" asChild><Link href={runHref(session.id)}>Open run</Link></Button>} /></Card>}
           {groups.map((group) => {
-            const isCollapsed = collapsed[`${session.id}:${group.id}`];
+            const groupKey = `${session.id}:${group.id}`;
+            const isCollapsed = collapsed[groupKey];
             const failed = group.items.filter((test) => test.status === "failed").length;
-            return <Card key={group.id} className="overflow-hidden"><div className="flex items-center gap-3 px-4 h-11 border-b border-line bg-subtle"><button type="button" aria-expanded={!isCollapsed} onClick={() => setCollapsed((current) => ({ ...current, [`${session.id}:${group.id}`]: !isCollapsed }))} className="flex items-center gap-2 text-[13px] font-semibold text-ink-900">{isCollapsed ? <ChevronRight className="size-4 text-ink-400" /> : <ChevronDown className="size-4 text-ink-400" />}{group.name}</button><span className="text-xs text-ink-500">{group.items.length} cases</span>{failed > 0 && <Badge tone="red">{failed} reported failed</Badge>}<span className="ml-auto text-2xs text-ink-400 font-mono truncate">{group.id}</span></div>{!isCollapsed && <div className="overflow-x-auto"><table className="table-base table-fixed min-w-[1200px]"><thead><tr><th className="w-44">ID</th><th>Recorded test case</th><th className="w-40">Worker</th><th className="w-32">Recorded status</th><th className="w-40">Linked findings</th><th className="w-44">Linked evidence</th><th className="w-28 text-right col-actions">Details</th></tr></thead><tbody>{group.items.map((test) => {
-              const findings = session.bugs.filter((finding) => test.bugIds?.includes(finding.id));
-              return <tr key={caseKey(test)} className="row-link" onClick={() => setViewKey(caseKey(test))}><td className="font-mono text-xs text-ink-500">{test.id}</td><td><button type="button" className="font-medium text-ink-900 text-left hover:underline" onClick={() => setViewKey(caseKey(test))}>{test.title}</button>{test.notes && <div className="text-2xs text-ink-400 truncate">{test.notes}</div>}</td><td className="truncate">{test.workerName}</td><td><StatusBadge status={test.status} /></td><td><div className="flex flex-wrap gap-1">{findings.length ? findings.map((finding) => <Link key={finding.id} href={findingHref(session.id, finding.id)} onClick={(event) => event.stopPropagation()} className="text-xs font-mono text-brand-600 hover:underline">#{finding.id}</Link>) : <span className="text-xs text-ink-400">None recorded</span>}</div></td><td><span className="text-xs text-ink-500">{findings.some((finding) => finding.screenshot || finding.replay?.segments.length) ? `${findings.filter((finding) => finding.screenshot).length} screenshots · ${findings.filter((finding) => finding.replay?.segments.length).length} indexed replays` : "No case artifacts indexed"}</span></td><td className="text-right col-actions"><Button size="xs" variant="ghost" icon={Eye} onClick={(event) => { event.stopPropagation(); setViewKey(caseKey(test)); }}>View</Button></td></tr>;
-            })}</tbody></table></div>}</Card>;
+            return (
+              <Card key={group.id} className="gap-0 overflow-hidden py-0">
+                <Collapsible open={!isCollapsed} onOpenChange={(next) => setCollapsed((current) => ({ ...current, [groupKey]: !next }))}>
+                  <div className="flex h-12 items-center gap-3 border-b bg-muted/40 px-3">
+                    <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="gap-2 font-semibold"><ChevronDown className={cn("text-muted-foreground transition-transform", isCollapsed && "-rotate-90")} />{group.name}</Button></CollapsibleTrigger>
+                    <span className="text-xs text-muted-foreground">{group.items.length} {group.items.length === 1 ? "case" : "cases"}</span>
+                    {failed > 0 && <Badge tone="red">{failed} failed</Badge>}
+                    <span className="ml-auto hidden truncate font-mono text-xs text-muted-foreground sm:inline">{group.id}</span>
+                  </div>
+                  <CollapsibleContent>
+                    <Table className="min-w-[960px] table-fixed">
+                      <TableHeader><TableRow className="hover:bg-transparent"><TableHead className="w-40 pl-4">ID</TableHead><TableHead>Test case</TableHead><TableHead className="w-32">Status</TableHead><TableHead className="w-36">Findings</TableHead><TableHead className="w-52 pr-4">Evidence</TableHead></TableRow></TableHeader>
+                      <TableBody>{group.items.map((test) => {
+                        const findings = session.bugs.filter((finding) => test.bugIds?.includes(finding.id));
+                        return (
+                          <TableRow key={caseKey(test)} className="cursor-pointer" onClick={() => setViewKey(caseKey(test))}>
+                            <TableCell className="truncate pl-4 font-mono text-xs text-muted-foreground">{test.id}</TableCell>
+                            <TableCell><button type="button" className="block max-w-full truncate text-left font-medium hover:underline" onClick={(event) => { event.stopPropagation(); setViewKey(caseKey(test)); }}>{test.title}</button>{test.notes && <div className="truncate text-xs text-muted-foreground">{test.notes}</div>}</TableCell>
+                            <TableCell><StatusBadge status={test.status} /></TableCell>
+                            <TableCell><div className="flex flex-wrap gap-1.5">{findings.length ? findings.map((finding) => <Link key={finding.id} href={findingHref(session.id, finding.id)} onClick={(event) => event.stopPropagation()} className="font-mono text-xs font-medium text-primary hover:underline">#{finding.id}</Link>) : <span className="text-xs text-muted-foreground">None</span>}</div></TableCell>
+                            <TableCell className="pr-4 text-xs text-muted-foreground">{findings.some((finding) => finding.screenshot || finding.replay?.segments.length) ? `${findings.filter((finding) => finding.screenshot).length} screenshots · ${findings.filter((finding) => finding.replay?.segments.length).length} clips` : "No artifacts linked"}</TableCell>
+                          </TableRow>
+                        );
+                      })}</TableBody>
+                    </Table>
+                  </CollapsibleContent>
+                </Collapsible>
+              </Card>
+            );
           })}
         </div>
       </>}
-      <Drawer open={!!viewing} onClose={closeDetails} title={viewing?.title} subtitle={viewing && <span className="flex items-center gap-2 flex-wrap"><span className="font-mono">{viewing.id}</span>·{viewing.workerName}<StatusBadge status={viewing.status} /></span>} footer={viewing && <><Button icon={Copy} onClick={() => void copyCase(viewing)}>Copy recorded case</Button><Button variant="primary" icon={ExternalLink} onClick={() => router.push(runHref(viewing.runId))}>View source workspace</Button></>}>
-        {viewing && session && <div className="p-5 space-y-5"><div className="flex items-center gap-2 flex-wrap"><Badge tone="blue">Read-only record</Badge><span className="text-xs text-ink-500">Run started {formatDate(session.createdAt)}</span></div>{copyResult?.key === caseKey(viewing) && <p role={copyResult.ok ? "status" : "alert"} className={`text-xs ${copyResult.ok ? "text-emerald-700" : "text-red-600"}`}>{copyResult.message}</p>}<Section title="Recorded notes"><p className="text-[13px] text-ink-700 whitespace-pre-wrap">{viewing.notes || "No notes were saved for this case."}</p></Section><Section title="Source"><dl className="space-y-2 text-xs text-ink-700"><div>Worker: <span className="font-medium">{viewing.workerName}</span></div><div className="font-mono break-all">{viewing.workerId}</div><div>Parent run: <Link className="text-brand-600 hover:underline" href={runHref(session.id)}>{session.id}</Link></div></dl></Section><Section title="Linked agent-reported findings"><div className="space-y-2">{linkedFindings.length ? linkedFindings.map((finding) => <div key={finding.id} className="rounded-md border border-line p-3"><Link href={findingHref(session.id, finding.id)} className="text-[13px] font-medium text-brand-600 hover:underline">#{finding.id} · {finding.title}</Link><div className="flex items-center flex-wrap gap-2 mt-2"><SeverityBadge severity={finding.severity} /><ReplayBadge bug={finding} runStatus={session.status} />{finding.screenshot && <a href={artifactUrl(finding.sourceSessionId ?? session.id, finding.screenshot)} target="_blank" rel="noreferrer" className="text-xs text-brand-600 hover:underline">Open saved screenshot</a>}</div>{finding.sourceWorker && <div className="mt-2 text-2xs text-ink-500">Source: {finding.sourceWorker}</div>}</div>) : <p className="text-xs text-ink-500">No parent reports are linked to this recorded case. No separate case-level artifacts are indexed.</p>}</div></Section><div className="rounded-md border border-line p-3 text-xs text-ink-500">This ledger records what the worker reported during this run. It does not provide editable test definitions, standalone case execution or regression verification.</div></div>}
+      <Drawer open={!!viewing} onClose={closeDetails} title={viewing?.title} subtitle={viewing && <span className="flex flex-wrap items-center gap-2"><StatusBadge status={viewing.status} /><span className="font-mono">{viewing.id}</span>·<span>{viewing.workerName}</span></span>} footer={viewing && <><Button variant="outline" onClick={() => void copyCase(viewing)}><Copy />Copy case</Button><Button asChild><Link href={runHref(viewing.runId)}><ExternalLink />Open run</Link></Button></>}>
+        {viewing && session && <div className="space-y-6 p-5">
+          <div className="flex flex-wrap items-center gap-2"><Badge tone="blue">Read-only record</Badge><span className="text-xs text-muted-foreground">Run started {formatDate(session.createdAt)}</span></div>
+          <Section title="Notes"><p className="rounded-lg border bg-card p-3 text-sm whitespace-pre-wrap text-muted-foreground">{viewing.notes || "No notes were saved for this case."}</p></Section>
+          <Section title="Source"><dl className="space-y-1.5 text-sm"><div>Agent: <span className="font-medium">{viewing.workerName}</span></div><div className="font-mono text-xs break-all text-muted-foreground">{viewing.workerId}</div><div>Parent run: <Link className="font-mono text-xs text-primary hover:underline" href={runHref(session.id)}>{session.id}</Link></div></dl></Section>
+          <Section title="Linked findings"><div className="space-y-2">{linkedFindings.length ? linkedFindings.map((finding) => (
+            <div key={finding.id} className="rounded-lg border bg-card p-3">
+              <Link href={findingHref(session.id, finding.id)} className="text-sm font-medium text-primary hover:underline">#{finding.id} · {finding.title}</Link>
+              <div className="mt-2 flex flex-wrap items-center gap-2"><SeverityBadge severity={finding.severity} /><ReplayBadge bug={finding} runStatus={session.status} />{finding.screenshot && <a href={artifactUrl(finding.sourceSessionId ?? session.id, finding.screenshot)} target="_blank" rel="noreferrer" className="text-xs font-medium text-primary hover:underline">Screenshot</a>}</div>
+              {finding.sourceWorker && <div className="mt-2 text-xs text-muted-foreground">Source: {finding.sourceWorker}</div>}
+            </div>
+          )) : <p className="text-sm text-muted-foreground">No findings are linked to this case, and no case-level artifacts are indexed.</p>}</div></Section>
+          <p className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">This records what the agent reported during this run. It is not an editable test definition, and cases cannot be run on their own or used as regression checks.</p>
+        </div>}
       </Drawer>
     </>
   );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <section><h3 className="text-xs font-semibold text-ink-900 mb-2">{title}</h3>{children}</section>;
+  return <section><h3 className="mb-2 text-sm font-semibold">{title}</h3>{children}</section>;
 }

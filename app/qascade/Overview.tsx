@@ -1,33 +1,109 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Activity, ArrowRight, BarChart3, Bug, Gauge, ListChecks, PlayCircle, Radar, type LucideIcon } from "lucide-react";
-import type { CaseCounts, Severity } from "@/lib/types";
+import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bug, CircleDollarSign, Gauge, ListChecks, PlayCircle, Plus, type LucideIcon } from "lucide-react";
+import { cn } from "cn";
+import type { CaseCounts, LlmPricing, SessionSummary, Severity } from "@/lib/types";
 import { useFindings, useWorkspace } from "./data";
-import { findingHref, formatDate, relativeTime, runHref, runTitle } from "./format";
-import { Button } from "./components/ui/Button";
-import { Card, CardHeader, EmptyState, PageHeader } from "./components/ui/Primitives";
+import { findingHref, formatCost, formatDate, formatTokens, relativeTime, runHref, runTitle } from "./format";
+import { EmptyState, PageHeader } from "./components/ui/Primitives";
 import { SeverityBadge, StatusBadge, severityColor } from "./components/ui/Badge";
-import { ErrorState, LoadingState } from "./components/ui/Feedback";
+import { ErrorState } from "./components/ui/Feedback";
+import { CaseOutcomes } from "./CaseOutcomes";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const severities: Severity[] = ["critical", "high", "medium", "low"];
-const outcomes = [
-  { key: "passed", label: "Passed", color: "#059669" },
-  { key: "failed", label: "Failed", color: "#dc2626" },
-  { key: "blocked", label: "Blocked", color: "#d97706" },
-  { key: "not_applicable", label: "Not applicable", color: "#94a3b8" },
-  { key: "running", label: "Running", color: "#0d9488" },
-  { key: "pending", label: "Pending", color: "#cbd5e1" },
-] as const;
+const tile = "rounded-2xl";
 
 function Kpi({ label, value, sub, icon: Icon, to }: { label: string; value: string; sub: string; icon: LucideIcon; to: string }) {
-  return <Link href={to} className="group card text-left px-4 pt-3.5 pb-3 hover:border-slate-300 hover:shadow-card transition-all"><div className="flex items-center gap-2"><span className="size-7 rounded-md flex items-center justify-center bg-brand-50 text-brand-600"><Icon className="size-[15px]" /></span><span className="text-xs font-medium text-ink-500">{label}</span><ArrowRight className="ml-auto size-3.5 text-ink-300 opacity-0 group-hover:opacity-100" /></div><div className="mt-2.5"><div className="text-[26px] font-semibold tracking-tight text-ink-900 tabular-nums leading-none">{value}</div><div className="mt-2 text-xs text-ink-400">{sub}</div></div></Link>;
+  return (
+    <Link href={to} className={cn(tile, "group flex min-h-32 flex-col border bg-card p-5 shadow-xs transition-all outline-none hover:-translate-y-px hover:border-primary/30 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50")}>
+      <div className="flex items-center gap-2">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></span>
+        <span className="text-sm font-medium text-muted-foreground">{label}</span>
+        <ArrowUpRight className="ml-auto size-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+      </div>
+      <div className="mt-auto pt-4 text-3xl font-semibold tracking-tight tabular-nums">{value}</div>
+      <div className="mt-1 truncate text-xs text-muted-foreground">{sub}</div>
+    </Link>
+  );
+}
+
+function ViewAll({ href, label = "View all" }: { href: string; label?: string }) {
+  return <CardAction><Button variant="ghost" size="sm" asChild><Link href={href}>{label}<ArrowRight /></Link></Button></CardAction>;
+}
+
+function ListSkeleton({ rows = 4 }: { rows?: number }) {
+  return <div className="space-y-2.5">{Array.from({ length: rows }, (_, index) => <Skeleton key={index} className="h-10 w-full" />)}</div>;
+}
+
+const sum = (runs: SessionSummary[], pick: (run: SessionSummary) => number) => runs.reduce((total, run) => total + pick(run), 0);
+const agentsOf = (run: SessionSummary) => Math.max(1, run.workerCount);
+
+function CostRow({ label, value }: { label: string; value: string }) {
+  return <div className="flex items-center justify-between gap-3 border-b py-2.5 text-sm last:border-b-0"><span className="text-muted-foreground">{label}</span><span className="font-semibold tabular-nums">{value}</span></div>;
+}
+
+/** Estimated model spend from recorded token usage and the server's configured prices. */
+function CostCard({ sessions, pricing, loading }: { sessions: SessionSummary[]; pricing?: LlmPricing; loading: boolean }) {
+  const tracked = sessions.filter((run) => run.usage);
+  const priced = tracked.filter((run) => run.cost !== undefined);
+  const finished = priced.filter((run) => run.status !== "running");
+  const total = sum(priced, (run) => run.cost!);
+  const finishedCost = sum(finished, (run) => run.cost!);
+  const tokensIn = sum(tracked, (run) => run.usage!.input);
+  const tokensOut = sum(tracked, (run) => run.usage!.output);
+  const untracked = sessions.length - tracked.length;
+  const hasPrices = Boolean(pricing?.configured) || priced.length > 0;
+
+  let body;
+  if (loading && !sessions.length) body = <div className="space-y-3"><Skeleton className="h-10 w-32" /><ListSkeleton rows={3} /></div>;
+  else if (!tracked.length) body = <p className="text-sm leading-relaxed text-muted-foreground">No usage recorded yet. Runs started from now on record the model tokens they use{hasPrices ? ", and their cost appears here." : "."}</p>;
+  else body = (
+    <>
+      <div>
+        <div className="text-xs text-muted-foreground">{hasPrices ? `Spent on ${priced.length} ${priced.length === 1 ? "run" : "runs"}` : "Model tokens used"}</div>
+        <div className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">{hasPrices ? formatCost(total) : formatTokens(tokensIn + tokensOut)}</div>
+      </div>
+      <div className="mt-3 border-t">
+        {hasPrices && <CostRow label="Per run (avg)" value={finished.length ? formatCost(finishedCost / finished.length) : "—"} />}
+        {hasPrices && <CostRow label="Per agent (avg)" value={finished.length ? formatCost(finishedCost / sum(finished, agentsOf)) : "—"} />}
+        <CostRow label="Tokens in / out" value={`${formatTokens(tokensIn)} / ${formatTokens(tokensOut)}`} />
+      </div>
+    </>
+  );
+
+  return (
+    <Card className={cn(tile, "gap-4 bg-gradient-to-br from-success/10 via-card to-card")}>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2"><CircleDollarSign className="size-4 text-muted-foreground" />Testing cost</CardTitle>
+        <CardAction><Badge variant="secondary" className="font-normal">Estimated</Badge></CardAction>
+      </CardHeader>
+      <CardContent className="flex-1">{body}</CardContent>
+      <CardFooter className="mt-auto text-xs leading-relaxed text-muted-foreground">
+        {hasPrices && pricing?.configured
+          ? `Tokens × $${pricing.inputPerMTok} in / $${pricing.outputPerMTok} out per million tokens. Averages use finished runs.`
+          : "Set LLM_INPUT_PRICE_PER_MTOK and LLM_OUTPUT_PRICE_PER_MTOK on the server to see dollar estimates."}
+        {untracked > 0 && tracked.length > 0 && ` ${untracked} older ${untracked === 1 ? "run has" : "runs have"} no usage data.`}
+      </CardFooter>
+    </Card>
+  );
+}
+
+function RunCost({ run }: { run: SessionSummary }) {
+  if (run.cost !== undefined) {
+    return <>{formatCost(run.cost)}{run.workerCount > 1 && <span className="block text-xs font-normal text-muted-foreground">{formatCost(run.cost / run.workerCount)} / agent</span>}</>;
+  }
+  if (run.usage) return <span className="text-muted-foreground">{formatTokens(run.usage.input + run.usage.output)} tokens</span>;
+  return <span className="text-muted-foreground">—</span>;
 }
 
 export default function Overview() {
-  const router = useRouter();
-  const { sessions, loading, error, refresh } = useWorkspace();
+  const { sessions, runtime, loading, error, refresh } = useWorkspace();
   const findings = useFindings();
   const totals: CaseCounts = { total: 0, passed: 0, failed: 0, blocked: 0, not_applicable: 0, running: 0, pending: 0 };
   let untracked = 0;
@@ -44,20 +120,120 @@ export default function Overview() {
   const count = (value: number) => (loading || error) && !sessions.length ? "—" : value.toLocaleString();
 
   return <>
-    <PageHeader eyebrow={<span className="text-xs font-medium text-ink-500">QASCADE workspace</span>} title="Workspace overview" description="Recorded sessions, tracked case outcomes and reported findings across your workspace." actions={<><Button icon={PlayCircle} onClick={() => router.push("/executions")}>Executions</Button><Button variant="ai" size="md" icon={Radar} onClick={() => router.push("/exploration")}>New exploration</Button></>} />
-    {error && <ErrorState message={error} onRetry={refresh} />}
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-4"><Kpi label="Recorded sessions" value={count(sessions.length)} sub="All retained session history" icon={PlayCircle} to="/executions" /><Kpi label="Tracked cases" value={count(totals.total)} sub={untracked ? `${untracked} legacy sessions have unknown case counts` : "Cases recorded by workers"} icon={ListChecks} to="/scenarios" /><Kpi label="Active sessions" value={count(active)} sub="Currently running sessions" icon={Activity} to="/executions?tab=running" /><Kpi label="Reported findings" value={count(reported)} sub="Observations awaiting your review" icon={Bug} to="/bugs" /></div>
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mt-4">
-      <Card className="xl:col-span-2"><CardHeader title="Tracked case outcomes" sub="Current recorded results, not a coverage estimate" icon={BarChart3} actions={<Button size="xs" variant="ghost" iconRight={ArrowRight} onClick={() => router.push("/scenarios")}>View cases</Button>} />{loading && !sessions.length ? <LoadingState /> : totals.total ? <div className="p-4"><div className="flex items-center gap-6 mb-5"><div><div className="text-2xs text-ink-500">Tracked cases</div><div className="text-[22px] font-semibold tabular-nums text-ink-900">{totals.total}</div></div><p className="text-xs text-ink-400 max-w-md">A completed session is not a passed case. Pending, blocked and untracked outcomes are not counted as passes.</p></div><div className="flex h-5 rounded overflow-hidden bg-subtle" aria-label={outcomes.map((outcome) => `${outcome.label}: ${totals[outcome.key]}`).join(", ")}>{outcomes.filter((outcome) => totals[outcome.key]).map((outcome) => <span key={outcome.key} title={`${outcome.label}: ${totals[outcome.key]}`} style={{ width: `${totals[outcome.key] / totals.total * 100}%`, background: outcome.color }} />)}</div><div className="grid grid-cols-2 md:grid-cols-3 gap-4 mt-5">{outcomes.map((outcome) => <div key={outcome.key} className="flex items-center gap-2 text-xs"><span className="size-2 rounded-sm" style={{ background: outcome.color }} /><span className="text-ink-500">{outcome.label}</span><span className="ml-auto font-semibold tabular-nums">{totals[outcome.key]}</span></div>)}</div>{untracked > 0 && <p className="mt-5 text-xs text-ink-400">Case tracking is unknown for {untracked} legacy {untracked === 1 ? "session" : "sessions"}; those sessions are excluded from this breakdown.</p>}</div> : <EmptyState icon={BarChart3} title={untracked ? "Case tracking unavailable in legacy history" : "No tracked cases yet"} body="Worker case outcomes appear here when a session records them." />}</Card>
-      <Card className="flex flex-col"><CardHeader title="Finding severity" sub="Reported observations" icon={Bug} />{findings.loading && !findings.findings.length ? <LoadingState /> : findings.error ? <ErrorState message={findings.error} onRetry={findings.refresh} /> : !findings.findings.length ? <EmptyState icon={Bug} title="No reported findings" /> : <div className="p-4 space-y-5">{severities.map((severity) => { const value = findings.findings.filter((finding) => finding.severity === severity).length; return <Link key={severity} href={`/bugs?severity=${severity}`} className="block"><div className="flex justify-between text-xs mb-2"><SeverityBadge severity={severity} /><span className="tabular-nums font-semibold">{value}</span></div><div className="h-2 rounded bg-subtle overflow-hidden"><div className="h-full" style={{ width: `${value / findings.findings.length * 100}%`, background: severityColor[severity] }} /></div></Link>; })}</div>}</Card>
-    </div>
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mt-4">
-      <Card className="xl:col-span-2 overflow-hidden"><CardHeader title="Reported findings" sub="Highest severity first" icon={Bug} actions={<Button size="xs" variant="ghost" iconRight={ArrowRight} onClick={() => router.push("/bugs")}>View all</Button>} />{findings.error ? <ErrorState message={findings.error} onRetry={findings.refresh} /> : findings.loading && !topFindings.length ? <LoadingState /> : !topFindings.length ? <EmptyState icon={Bug} title="No reported findings" body="Findings from browser workers appear here. Review their evidence before treating them as confirmed defects." /> : <ul>{topFindings.map((finding) => <li key={`${finding.runId}-${finding.id}`}><Link href={findingHref(finding.runId, finding.id)} className="flex items-center gap-3 px-4 py-2.5 border-b border-line last:border-0 hover:bg-subtle"><span className="font-mono text-xs text-ink-500 shrink-0">#{finding.id}</span><span className="flex-1 min-w-0"><span className="block text-[13px] font-medium text-ink-900 truncate">{finding.title}</span><span className="block text-2xs text-ink-400">{runTitle(finding.runPrompt)} · {relativeTime(finding.reportedAt ?? finding.runCreatedAt)}</span></span><SeverityBadge severity={finding.severity} /></Link></li>)}</ul>}</Card>
-      <Card className="flex flex-col"><CardHeader title="Session activity" icon={Activity} />{!activity.length ? loading ? <LoadingState /> : <EmptyState icon={Activity} title="No session activity yet" /> : <ol className="flex-1 px-4 py-1.5">{activity.map((session) => <li key={session.id} className="relative pl-5 py-2"><span className="absolute left-[3px] top-0 bottom-0 w-px bg-line" /><span className="absolute left-0 top-3 size-[7px] rounded-full bg-brand-500 ring-2 ring-surface" /><Link href={runHref(session.id)} className="block"><div className="text-xs text-ink-900 truncate">{runTitle(session.prompt)}</div><div className="flex items-center gap-2 my-1"><StatusBadge status={session.status} /></div><div className="text-2xs text-ink-400">Last recorded activity · {relativeTime(session.lastEventAt)}</div></Link></li>)}</ol>}</Card>
-    </div>
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mt-4">
-      <Card className="xl:col-span-2 overflow-hidden"><CardHeader title="Recent executions" icon={PlayCircle} actions={<Button size="xs" variant="ghost" iconRight={ArrowRight} onClick={() => router.push("/executions")}>View all</Button>} />{loading && !sessions.length ? <LoadingState /> : !sessions.length ? <EmptyState icon={PlayCircle} title="No sessions yet" /> : <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Run</th><th>Target / brief</th><th>Status</th><th>Cases</th><th>Findings</th><th>Started</th></tr></thead><tbody>{sessions.slice(0, 5).map((session) => <tr key={session.id}><td><Link href={`/executions?open=${encodeURIComponent(session.id)}`} className="font-mono text-xs text-brand-700">{session.id.slice(0, 10)}</Link></td><td className="font-medium text-ink-900 max-w-[220px] truncate">{runTitle(session.prompt)}</td><td><StatusBadge status={session.status} /></td><td>{session.caseCounts?.total ?? "Unknown"}</td><td>{session.bugs}</td><td className="text-ink-500 whitespace-nowrap">{formatDate(session.createdAt)}</td></tr>)}</tbody></table></div>}</Card>
-      <Card><CardHeader title="Workspace history" icon={Gauge} /><div className="p-4 space-y-3 text-xs text-ink-500"><p>{count(sessions.filter((session) => session.status === "complete").length)} completed sessions · completion is a lifecycle state, not a pass result.</p><p>{count(sessions.filter((session) => session.status === "error").length)} sessions ended with a run error.</p><p>{untracked ? `${untracked} legacy sessions do not include tracked case outcomes.` : "Only recorded case results are included in the outcome breakdown."}</p><Link href="/exploration" className="inline-flex items-center gap-1 text-brand-700 font-medium">Start a new exploration <ArrowRight className="size-3" /></Link></div></Card>
+    <PageHeader
+      title="Overview"
+      description="Test runs, tracked case outcomes, reported findings and testing cost across your workspace."
+      actions={<><Button variant="outline" asChild><Link href="/executions"><PlayCircle />Executions</Link></Button><Button asChild><Link href="/exploration"><Plus />New test run</Link></Button></>}
+    />
+    {error && <div className="mb-4"><ErrorState message={error} onRetry={refresh} /></div>}
+
+    <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      {/* Row 1: at-a-glance counts, most urgent first */}
+      <Kpi label="Findings" value={count(reported)} sub="Awaiting your review" icon={Bug} to="/bugs" />
+      <Kpi label="Running now" value={count(active)} sub="Runs in progress" icon={Activity} to="/executions?tab=running" />
+      <Kpi label="Tracked cases" value={count(totals.total)} sub={untracked ? `${untracked} older runs have unknown case counts` : "Cases recorded by agents"} icon={ListChecks} to="/scenarios" />
+      <Kpi label="Test runs" value={count(sessions.length)} sub="All retained run history" icon={PlayCircle} to="/executions" />
+
+      {/* Row 2: what needs review, and what it is costing */}
+      <Card className={cn(tile, "col-span-2 gap-0 overflow-hidden pb-0")}>
+        <CardHeader className="pb-4"><CardTitle className="flex items-center gap-2"><Bug className="size-4 text-muted-foreground" />Top findings</CardTitle><CardDescription>Highest severity first</CardDescription><ViewAll href="/bugs" /></CardHeader>
+        {findings.error ? <div className="px-6 pb-6"><ErrorState message={findings.error} onRetry={findings.refresh} /></div> : findings.loading && !topFindings.length ? <div className="px-6 pb-6"><ListSkeleton /></div> : !topFindings.length ? <EmptyState icon={Bug} title="No findings yet" body="Findings from agents appear here. Review their evidence before treating them as confirmed defects." /> : (
+          <ul className="divide-y border-t">
+            {topFindings.map((finding) => (
+              <li key={`${finding.runId}-${finding.id}`}>
+                <Link href={findingHref(finding.runId, finding.id)} className="flex items-center gap-3 px-6 py-3 transition-colors hover:bg-muted/50">
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">#{finding.id}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{finding.title}</span><span className="block truncate text-xs text-muted-foreground">{runTitle(finding.runPrompt)} · {relativeTime(finding.reportedAt ?? finding.runCreatedAt)}</span></span>
+                  <SeverityBadge severity={finding.severity} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card className={cn(tile, "col-span-2 md:col-span-1")}>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Bug className="size-4 text-muted-foreground" />Finding severity</CardTitle><CardDescription>Reported by agents</CardDescription></CardHeader>
+        <CardContent>
+          {findings.loading && !findings.findings.length ? <ListSkeleton /> : findings.error ? <ErrorState message={findings.error} onRetry={findings.refresh} /> : !findings.findings.length ? <EmptyState icon={Bug} title="No findings yet" /> : (
+            <div className="space-y-4">
+              {severities.map((severity) => {
+                const value = findings.findings.filter((finding) => finding.severity === severity).length;
+                return (
+                  <Link key={severity} href={`/bugs?severity=${severity}`} className="block rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                    <div className="mb-1.5 flex items-center justify-between text-xs"><SeverityBadge severity={severity} /><span className="font-semibold tabular-nums">{value}</span></div>
+                    <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full transition-[width]" style={{ width: `${value / findings.findings.length * 100}%`, background: severityColor[severity] }} /></div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="col-span-2 flex md:col-span-1 [&>*]:flex-1">
+        <CostCard sessions={sessions} pricing={runtime?.pricing} loading={loading} />
+      </div>
+
+      {/* Row 3: quality and recent movement */}
+      <Card className={cn(tile, "col-span-2")}>
+        <CardHeader><CardTitle className="flex items-center gap-2"><BarChart3 className="size-4 text-muted-foreground" />Case outcomes</CardTitle><CardDescription>Recorded results, not a coverage estimate</CardDescription><ViewAll href="/scenarios" label="View cases" /></CardHeader>
+        <CardContent className="px-2 sm:px-2">{loading && !sessions.length ? <div className="px-4"><Skeleton className="h-40 w-full" /></div> : totals.total ? <CaseOutcomes totals={totals} untracked={untracked} /> : <EmptyState icon={BarChart3} title={untracked ? "Case tracking unavailable in older runs" : "No tracked cases yet"} body="Agent case outcomes appear here when a run records them." />}</CardContent>
+      </Card>
+
+      <Card className={cn(tile, "col-span-2 md:col-span-1")}>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Activity className="size-4 text-muted-foreground" />Recent activity</CardTitle></CardHeader>
+        <CardContent>
+          {!activity.length ? loading ? <ListSkeleton /> : <EmptyState icon={Activity} title="No activity yet" /> : (
+            <ol className="relative space-y-1 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-border">
+              {activity.map((session) => (
+                <li key={session.id} className="relative pl-6">
+                  <span className={`absolute top-3 left-0 size-[11px] rounded-full border-2 border-card ${session.status === "running" ? "bg-primary" : session.status === "error" ? "bg-destructive" : "bg-muted-foreground/40"}`} />
+                  <Link href={runHref(session.id)} className="block rounded-md px-2 py-2 transition-colors hover:bg-muted/50">
+                    <div className="truncate text-sm font-medium">{runTitle(session.prompt)}</div>
+                    <div className="mt-1 flex items-center gap-2"><StatusBadge status={session.status} /><span className="text-xs text-muted-foreground">{relativeTime(session.lastEventAt)}</span></div>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className={cn(tile, "col-span-2 gap-3 bg-muted/30 shadow-none md:col-span-1")}>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Gauge className="size-4 text-muted-foreground" />Run history</CardTitle></CardHeader>
+        <CardContent className="flex flex-1 flex-col gap-3 text-sm text-muted-foreground">
+          <div className="flex gap-6">
+            <div><div className="text-2xl font-semibold text-foreground tabular-nums">{count(sessions.filter((session) => session.status === "complete").length)}</div><div className="text-xs">completed</div></div>
+            <div><div className="text-2xl font-semibold text-destructive tabular-nums">{count(sessions.filter((session) => session.status === "error").length)}</div><div className="text-xs">ended with an error</div></div>
+          </div>
+          <p className="text-xs">Completed is a lifecycle state, not a pass result.{untracked ? ` ${untracked} older runs do not include tracked case outcomes.` : ""}</p>
+          <Button variant="link" className="mt-auto h-auto self-start p-0" asChild><Link href="/exploration">Start a new test run<ArrowRight /></Link></Button>
+        </CardContent>
+      </Card>
+
+      {/* Row 4: full run list for reference */}
+      <Card className={cn(tile, "col-span-2 gap-0 overflow-hidden pb-0 xl:col-span-4")}>
+        <CardHeader className="pb-4"><CardTitle className="flex items-center gap-2"><PlayCircle className="size-4 text-muted-foreground" />Recent runs</CardTitle><ViewAll href="/executions" /></CardHeader>
+        {loading && !sessions.length ? <div className="px-6 pb-6"><ListSkeleton /></div> : !sessions.length ? <EmptyState icon={PlayCircle} title="No runs yet" action={<Button asChild><Link href="/exploration">New test run</Link></Button>} /> : (
+          <Table>
+            <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-6">Run</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Agents</TableHead><TableHead className="text-right">Cases</TableHead><TableHead className="text-right">Findings</TableHead><TableHead className="text-right">Cost</TableHead><TableHead className="pr-6">Started</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {sessions.slice(0, 6).map((session) => (
+                <TableRow key={session.id}>
+                  <TableCell className="max-w-[280px] pl-6"><Link href={`/executions?open=${encodeURIComponent(session.id)}`} className="block truncate font-medium hover:underline">{runTitle(session.prompt)}</Link><span className="font-mono text-xs text-muted-foreground">{session.id.slice(0, 10)}</span></TableCell>
+                  <TableCell><StatusBadge status={session.status} /></TableCell>
+                  <TableCell className="text-right tabular-nums">{session.workerCount || <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell className="text-right tabular-nums">{session.caseCounts?.total ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell className="text-right tabular-nums">{session.bugs}</TableCell>
+                  <TableCell className="text-right font-medium tabular-nums"><RunCost run={session} /></TableCell>
+                  <TableCell className="pr-6 text-muted-foreground">{formatDate(session.createdAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
     </div>
   </>;
 }
