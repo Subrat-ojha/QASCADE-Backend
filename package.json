@@ -1,0 +1,40 @@
+{
+  "name": "qa-agent",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "worker": "tsx worker.ts",
+    "db:migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "@neon/auth": "^0.8.2",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.88.0",
+    "next": "16.5.0",
+    "pdf-parse": "1.1.1",
+    "pg": "^8.23.1",
+    "playwright": "^1.65.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "^4.23.15",
+    "word-extractor": "^1.0.4"
+  },
+  "devDependencies": {
+    "@neon/config": "^1.14.17",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/pdf-parse": "^1.1.5",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/word-extractor": "^1.0.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}

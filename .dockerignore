@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.gitignore
+data
+research
+cache
+.env*
+!.env.example
+.neon
+*.log
+AGENTS.md
+README.md

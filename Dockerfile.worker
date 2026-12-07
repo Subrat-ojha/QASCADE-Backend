@@ -1,0 +1,21 @@
+FROM mcr.microsoft.com/playwright:v1.65.2-noble
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY tsconfig.json ./
+COPY worker.ts ./
+COPY lib ./lib
+
+RUN mkdir -p /app/data && chown -R ubuntu:ubuntu /app/data
+USER ubuntu
+
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "worker.ts"]
