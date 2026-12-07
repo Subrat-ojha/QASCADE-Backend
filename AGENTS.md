@@ -20,6 +20,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 A private-beta, multi-user AI browser-testing app. A signed-in user submits a target URL and natural-language brief; task-specific Playwright workers execute the run and save session history, case observations, agent-reported findings, screenshots, console/network logs and browser recordings. The web app and a separate queue worker share Neon Postgres and a data volume.
 
+For first-time setup from a clone, follow `SETUP.md`.
+
 ## Commands
 
 - `npm run dev` — development server. Production: `npm run build` then `npm start`. The web app and `npm run worker` are separate processes.

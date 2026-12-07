@@ -1,5 +1,7 @@
 # QASCADE Backend — AI browser testing workspace
 
+> Cloning this repo? Follow **[SETUP.md](SETUP.md)** for the complete Neon + Docker setup.
+
 Private-beta, multi-user browser QA. A user signs in, submits a target URL and a natural-language brief, and task-specific Playwright workers plan and execute browser tests in isolated Chromium browsers. Results, case outcomes, screenshots, console/network logs and focused issue clips are saved per account.
 
 The web app and the browser worker are separate services. Postgres is durable state; the worker claims runs from a queue.
