@@ -81,9 +81,15 @@ export const toolSchemas = (vision: boolean) => [
   tool("add_test", "Add a new test case to your assignment. Use ONLY when a message from the user during this run asks for a scenario your assigned cases do not cover. Then track it with record_test like any other case.", {
     title: str("Observable assertion with its expected outcome"),
   }),
-  tool("finish", "End the session when testing is complete.", {
-    summary: str("What was covered, what worked, what was blocked and why, and what was not tested"),
-  }),
+  tool(
+    "finish",
+    "End the session when testing is complete.",
+    {
+      summary: str("What was covered, what worked, what was blocked and why, and what was not tested"),
+      await_user: { type: "boolean", description: "True when the user said they will send further instructions (for example \"log in, then I'll tell you what to do\"): the browser stays open for their next message instead of closing" },
+    },
+    ["summary"],
+  ),
 ];
 
 /** Tools that act on the page: their result carries a fresh snapshot and a screenshot. */
@@ -164,8 +170,10 @@ export type ToolContext = {
   testCases?: TestCase[];
   /** Password of the user-supplied test account; substituted for the placeholder, never returned. */
   password?: string;
-  /** Set once the user has sent guidance during the run; enables add_test. */
+  /** Set once the user has sent guidance during the run; enables add_test and keeps the browser open after finish. */
   guidanceReceived?: boolean;
+  /** Set by finish when the user said more instructions will follow. */
+  awaitUser?: boolean;
 };
 export type ToolResult = { text: string; image?: string; screenshot?: string; bug?: Bug; summary?: string };
 
@@ -295,6 +303,7 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       return { text: `Bug #${bug.id} recorded.`, bug, screenshot: bug.screenshot };
     }
     case "finish":
+      ctx.awaitUser = a.await_user === true;
       return { text: "Session finished.", summary: String(a.summary ?? "") };
     default:
       throw new Error(`Unknown tool: ${name}`);

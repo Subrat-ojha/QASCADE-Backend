@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Severity } from "@/lib/types";
 import { useFindings } from "./data";
-import { findingHref, formatDate, runTitle, targetLabel } from "./format";
+import { findingHref, findingKey, formatDate, runTitle, targetLabel } from "./format";
 import { ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
 import { EmptyState, PageHeader, Segmented } from "./components/ui/Primitives";
@@ -43,7 +43,7 @@ export default function Bugs() {
       (severity === "all" || finding.severity === severity) &&
       (run === "all" || finding.runId === run) &&
       (target === "all" || targetLabel(finding.runPrompt) === target) &&
-      (!query || `${finding.id} ${finding.title} ${finding.description} ${finding.url} ${finding.runId} ${finding.sourceWorker ?? ""} ${finding.sourceSessionId ?? ""}`.toLowerCase().includes(query)),
+      (!query || `${finding.id} ${findingKey(finding.runId, finding.id)} ${finding.title} ${finding.description} ${finding.url} ${finding.runId} ${finding.sourceWorker ?? ""} ${finding.sourceSessionId ?? ""}`.toLowerCase().includes(query)),
     ).sort((a, b) => {
       const time = (b.reportedAt ?? b.runCreatedAt) - (a.reportedAt ?? a.runCreatedAt);
       return sort === "newest" ? time : SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || time;
@@ -97,7 +97,7 @@ export default function Bugs() {
             <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-4">ID</TableHead><TableHead>Finding</TableHead><TableHead>Run / target</TableHead><TableHead>Severity</TableHead><TableHead>Evidence</TableHead><TableHead>Reported</TableHead><TableHead>Run status</TableHead><TableHead className="pr-4">Agent</TableHead></TableRow></TableHeader>
             <TableBody>{rows.map((finding) => (
               <TableRow key={`${finding.runId}:${finding.id}`} className="cursor-pointer" onClick={() => router.push(findingHref(finding.runId, finding.id))}>
-                <TableCell className="pl-4 font-mono text-xs text-muted-foreground"><Link href={findingHref(finding.runId, finding.id)} className="hover:underline" onClick={(event) => event.stopPropagation()}>#{finding.id}</Link></TableCell>
+                <TableCell className="pl-4 font-mono text-xs text-muted-foreground"><Link href={findingHref(finding.runId, finding.id)} className="hover:underline" onClick={(event) => event.stopPropagation()}>{findingKey(finding.runId, finding.id)}</Link></TableCell>
                 <TableCell className="max-w-[380px]"><Link href={findingHref(finding.runId, finding.id)} className="block truncate font-medium hover:underline" onClick={(event) => event.stopPropagation()}>{finding.title}</Link><div className="truncate text-xs text-muted-foreground">{finding.url || "No tested URL recorded"}</div></TableCell>
                 <TableCell><div className="max-w-[200px] truncate">{targetLabel(finding.runPrompt)}</div><div className="font-mono text-xs text-muted-foreground">{finding.runId.slice(0, 12)}</div></TableCell>
                 <TableCell><SeverityBadge severity={finding.severity} /></TableCell>

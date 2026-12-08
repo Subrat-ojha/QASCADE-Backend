@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import type { CaseCounts, ConsoleLevel, Session, SessionEvent, WorkerSummary } from "@/lib/types";
-import { artifactUrl, caseRows, findingHref, formatClock, formatDate, targetLabel, type CaseRow } from "./format";
+import { artifactUrl, caseRows, findingHref, findingKey, formatClock, formatDate, targetLabel, type CaseRow } from "./format";
 import { cn } from "cn";
 import { toast } from "sonner";
 import { StatusBadge } from "./components/ui/Badge";
@@ -131,7 +131,7 @@ export default function SessionLog({
           key: `b${index}`,
           at: event.at,
           kind: "finding",
-          text: run.bugs.find((bug) => bug.id === event.bugId)?.title ?? `Reported finding #${event.bugId}`,
+          text: run.bugs.find((bug) => bug.id === event.bugId)?.title ?? `Reported finding ${findingKey(run.id, event.bugId)}`,
           worker: name,
           bugId: event.bugId,
         });
@@ -337,7 +337,7 @@ export default function SessionLog({
                   <p className="mt-1 text-xs text-muted-foreground">{test.workerName} · <span className="font-mono">{test.id}</span></p>
                   {test.notes && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{test.notes}</p>}
                   {test.status === "failed" && !test.bugIds?.length && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">This failed case has no reported finding, so no focused bug video was captured. Re-run the case to record a finding and clip.</p>}
-                  {!!test.bugIds?.length && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">{test.bugIds.map((id) => <Link key={id} href={findingHref(run.id, id)} className="text-xs font-medium text-primary hover:underline">Finding #{id}</Link>)}</div>}
+                  {!!test.bugIds?.length && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">{test.bugIds.map((id) => <Link key={id} href={findingHref(run.id, id)} className="text-xs font-medium text-primary hover:underline">{findingKey(run.id, id)}</Link>)}</div>}
                 </article>
               ))}
             </div>

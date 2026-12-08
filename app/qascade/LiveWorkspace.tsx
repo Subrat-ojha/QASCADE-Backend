@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Bug, ChevronDown, Layers, Loader2, Radar, RotateCcw, Square } from "lucide-react";
 import { cn } from "cn";
 import { stopRun, useSession, useWorkspace } from "./data";
-import { countCases, findingHref, runTitle } from "./format";
+import { countCases, findingHref, findingKey, runTitle } from "./format";
 import RunMedia from "./RunMedia";
 import SessionLog from "./SessionLog";
 import GuidanceBox from "./GuidanceBox";
@@ -157,7 +157,7 @@ export default function LiveWorkspace() {
           </div>
           <CollapsibleContent id="run-findings" className="max-h-[28vh] overflow-y-auto border-t">
             {!run.bugs.length ? <p className="px-4 py-3 text-xs text-muted-foreground">No findings reported yet. An empty list does not mean the target is defect-free.</p>
-              : <ul className="divide-y">{run.bugs.map((bug) => <li key={bug.id}><Link href={findingHref(run.id, bug.id)} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50"><span className="font-mono text-xs text-muted-foreground">#{bug.id}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{bug.title}</span><span className="text-xs text-muted-foreground">{bug.sourceWorker ?? "Session finding"}</span></span><SeverityBadge severity={bug.severity} /></Link></li>)}</ul>}
+              : <ul className="divide-y">{run.bugs.map((bug) => <li key={bug.id}><Link href={findingHref(run.id, bug.id)} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50"><span className="font-mono text-xs text-muted-foreground">{findingKey(run.id, bug.id)}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{bug.title}</span><span className="text-xs text-muted-foreground">{bug.sourceWorker ?? "Session finding"}</span></span><SeverityBadge severity={bug.severity} /></Link></li>)}</ul>}
           </CollapsibleContent>
         </Collapsible>
       </section>

@@ -11,7 +11,7 @@ import { cn } from "cn";
 import { useWorkspace } from "./data";
 import { useAppearance } from "./appearance";
 import { useAuth } from "./auth";
-import { relativeTime, runHref, runTitle } from "./format";
+import { findingKey, relativeTime, runHref, runTitle } from "./format";
 import { LogoMark } from "./components/ui/Logo";
 import { StatusBadge } from "./components/ui/Badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -221,7 +221,7 @@ function useCrumbs(): { label: string; href?: string }[] {
   const { sessions } = useWorkspace();
   if (pathname.startsWith("/bugs/")) {
     const [, , runId, bugId] = pathname.split("/");
-    return [{ label: "Findings", href: "/bugs" }, { label: runTitle(sessions.find((run) => run.id === runId)?.prompt ?? "Run"), href: `/bugs?session=${runId}` }, { label: `#${bugId}` }];
+    return [{ label: "Findings", href: "/bugs" }, { label: runTitle(sessions.find((run) => run.id === runId)?.prompt ?? "Run"), href: `/bugs?session=${runId}` }, { label: /^\d+$/.test(bugId) ? findingKey(runId, Number(bugId)) : `#${bugId}` }];
   }
   if (pathname === "/exploration/live") {
     const id = params.get("session");

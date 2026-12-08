@@ -1,4 +1,5 @@
 import type { CaseCounts, Session, TestCase } from "@/lib/types";
+export { findingKey } from "@/lib/finding-id";
 
 export function targetUrl(prompt: string): string | null {
   const match = prompt.match(/https?:\/\/[^\s<>"`]+/i);

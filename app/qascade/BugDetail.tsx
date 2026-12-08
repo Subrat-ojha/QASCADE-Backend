@@ -8,7 +8,7 @@ import { useState } from "react";
 import { BugReplay } from "@/app/bug-replay";
 import { useSession } from "./data";
 import { JiraIssueButton } from "./JiraIssueButton";
-import { artifactUrl, caseRows, findingHref, formatDate, runHref, runTitle } from "./format";
+import { artifactUrl, caseRows, findingHref, findingKey, formatDate, runHref, runTitle } from "./format";
 import { Badge, ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
 import { EmptyState, KeyValue } from "./components/ui/Primitives";
@@ -49,7 +49,7 @@ export default function BugDetail() {
       toast.error("Could not copy", { description: cause instanceof Error ? cause.message : "Check clipboard permissions and try again." });
     }
   }
-  const reportText = `QASCADE agent-reported finding #${bug.id}\n${bug.title}\nSeverity: ${bug.severity}\nParent run: ${session.id}\nSource worker: ${bug.sourceWorker ?? "Not recorded"}\nSource session: ${sourceId}\nURL: ${bug.url}\n\n${bug.description}\n\nExpected: ${bug.expected}\nActual: ${bug.actual}\n\nSteps:\n${bug.steps.map((step, position) => `${position + 1}. ${step}`).join("\n")}`;
+  const reportText = `QASCADE agent-reported finding ${findingKey(session.id, bug.id)}\n${bug.title}\nSeverity: ${bug.severity}\nParent run: ${session.id}\nSource worker: ${bug.sourceWorker ?? "Not recorded"}\nSource session: ${sourceId}\nURL: ${bug.url}\n\n${bug.description}\n\nExpected: ${bug.expected}\nActual: ${bug.actual}\n\nSteps:\n${bug.steps.map((step, position) => `${position + 1}. ${step}`).join("\n")}`;
   const screenshotPanel = screenshot ? (
     <figure>
       <a href={screenshot} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border bg-muted"><img src={screenshot} alt={`Recorded screenshot for ${bug.title}`} className="h-auto w-full" /></a>
@@ -75,7 +75,7 @@ export default function BugDetail() {
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm text-muted-foreground">#{bug.id}</span><SeverityBadge severity={bug.severity} /><Badge tone="blue">Agent-reported</Badge><ReplayBadge bug={bug} runStatus={session.status} /></div>
+          <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm text-muted-foreground">{findingKey(session.id, bug.id)}</span><SeverityBadge severity={bug.severity} /><Badge tone="blue">Agent-reported</Badge><ReplayBadge bug={bug} runStatus={session.status} /></div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">{bug.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{runTitle(session.prompt)} · {bug.sourceWorker ?? "Source agent not recorded"}{reportedAt ? ` · reported ${formatDate(reportedAt)}` : ""}</p>
         </div>

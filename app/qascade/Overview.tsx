@@ -5,7 +5,7 @@ import { Activity, ArrowRight, ArrowUpRight, BarChart3, Bug, CircleDollarSign, G
 import { cn } from "cn";
 import type { CaseCounts, LlmPricing, SessionSummary, Severity } from "@/lib/types";
 import { useFindings, useWorkspace } from "./data";
-import { findingHref, formatCost, formatDate, formatTokens, relativeTime, runHref, runTitle } from "./format";
+import { findingHref, findingKey, formatCost, formatDate, formatTokens, relativeTime, runHref, runTitle } from "./format";
 import { EmptyState, PageHeader } from "./components/ui/Primitives";
 import { SeverityBadge, StatusBadge, severityColor } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
@@ -142,7 +142,7 @@ export default function Overview() {
             {topFindings.map((finding) => (
               <li key={`${finding.runId}-${finding.id}`}>
                 <Link href={findingHref(finding.runId, finding.id)} className="flex items-center gap-3 px-6 py-3 transition-colors hover:bg-muted/50">
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">#{finding.id}</span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">{findingKey(finding.runId, finding.id)}</span>
                   <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{finding.title}</span><span className="block truncate text-xs text-muted-foreground">{runTitle(finding.runPrompt)} · {relativeTime(finding.reportedAt ?? finding.runCreatedAt)}</span></span>
                   <SeverityBadge severity={finding.severity} />
                 </Link>

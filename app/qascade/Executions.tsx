@@ -7,7 +7,7 @@ import { Camera, ChevronRight, Download, Film, PlayCircle, Plus, RotateCcw, Sear
 import { cn } from "cn";
 import type { Session, SessionStatus } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
-import { artifactUrl, countCases, formatDate, formatDuration, relativeTime, runHref, runTitle, targetLabel } from "./format";
+import { artifactUrl, countCases, findingKey, formatDate, formatDuration, relativeTime, runHref, runTitle, targetLabel } from "./format";
 import RunMedia from "./RunMedia";
 import { StatusBadge } from "./components/ui/Badge";
 import { EmptyState, KeyValue, PageHeader } from "./components/ui/Primitives";
@@ -190,7 +190,7 @@ function ExecutionDrawer({ id, tab, setTab, onClose }: { id: string | null; tab:
             {session.events.map((event, index) => (
               <div key={`${event.at}-${index}`}>
                 <div className="flex gap-3 text-neutral-500"><span>{formatDate(event.at)}</span><span>{event.workerName ?? event.workerId ?? "Session"}</span><span className={event.type === "error" ? "text-red-400" : event.type === "guidance" ? "text-violet-400" : "text-sky-400"}>{event.type}</span></div>
-                <div className={event.type === "error" ? "break-words whitespace-pre-wrap text-red-300" : "break-words whitespace-pre-wrap text-neutral-200"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "guidance" ? `You: ${event.text}` : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-blue-300 hover:underline">Reported finding #{event.bugId}</Link>}</div>
+                <div className={event.type === "error" ? "break-words whitespace-pre-wrap text-red-300" : "break-words whitespace-pre-wrap text-neutral-200"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "guidance" ? `You: ${event.text}` : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-blue-300 hover:underline">Reported finding {findingKey(session.parentId ?? session.id, event.bugId)}</Link>}</div>
               </div>
             ))}
           </div>

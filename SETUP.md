@@ -312,6 +312,7 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 | `QA_MAX_WORKERS` | `8` | Global planner ceiling |
 | `QA_CONCURRENCY` | `2` | Active workers inside one run |
 | `MAX_STEPS` | `80` | Base per-worker turn budget |
+| `QA_FOLLOW_UP_WAIT_MIN` | `10` | Minutes a finished worker keeps its browser open for the owner's next message, when the owner messaged it or asked it to wait (0 to 60; 0 closes at once). A waiting worker keeps its concurrency lane |
 | `ALLOW_PRIVATE_TARGETS` | `false` | Allow localhost/private targets |
 | `SIGNUP_ALLOWLIST` | empty | Open signup; set emails to restrict |
 | `HEADLESS` | `true` | `false` shows the worker browser |

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { query } from "./db";
+import { findingKey } from "./finding-id";
 import type { Bug, JiraIssueLink, Session } from "./types";
 
 /**
@@ -101,6 +102,7 @@ function describe(bug: Bug, session: Session, requestedBy: string, config: JiraC
     heading("Expected"), paragraph(text(bug.expected || "Not recorded.")),
     heading("Actual"), paragraph(text(bug.actual || "Not recorded.")),
     heading("Details"),
+    paragraph(text("Finding ID: ", strong), text(findingKey(session.id, bug.id))),
     paragraph(text("Severity: ", strong), text(bug.severity)),
     paragraph(text("Tested URL: ", strong), text(bug.url || "Not recorded")),
     paragraph(text("Source worker: ", strong), text(bug.sourceWorker ?? "Not recorded")),
@@ -116,7 +118,7 @@ export async function createJiraIssue({ bug, session, requestedBy, screenshotDir
   const config = jiraConfig();
   if (!config) throw new JiraError("Jira is not configured on the server.");
 
-  const summary = `[QASCADE] ${bug.title}`.replace(/\s+/g, " ").trim().slice(0, 250);
+  const summary = `[${findingKey(session.id, bug.id)}] ${bug.title}`.replace(/\s+/g, " ").trim().slice(0, 250);
   const response = await jiraFetch(config, "/rest/api/3/issue", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import type { TestCase } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
-import { artifactUrl, caseRows, countCases, findingHref, formatDate, runHref, runTitle, type CaseRow } from "./format";
+import { artifactUrl, caseRows, countCases, findingHref, findingKey, formatDate, runHref, runTitle, type CaseRow } from "./format";
 import { Badge, ReplayBadge, SeverityBadge, StatusBadge } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
 import { Drawer } from "./components/ui/Overlay";
@@ -74,7 +74,7 @@ export default function Scenarios() {
   async function copyCase(test: CaseRow) {
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser context.");
-      await navigator.clipboard.writeText(`QASCADE recorded test case ${test.id}\n${test.title}\nStatus: ${test.status}\nWorker: ${test.workerName}\nRun: ${test.runId}\n\nNotes:\n${test.notes || "No notes recorded."}\n\nLinked parent report IDs: ${test.bugIds?.join(", ") || "None recorded"}`);
+      await navigator.clipboard.writeText(`QASCADE recorded test case ${test.id}\n${test.title}\nStatus: ${test.status}\nWorker: ${test.workerName}\nRun: ${test.runId}\n\nNotes:\n${test.notes || "No notes recorded."}\n\nLinked findings: ${test.bugIds?.map((id) => findingKey(test.runId, id)).join(", ") || "None recorded"}`);
       toast.success("Case copied");
     } catch (cause) {
       toast.error("Could not copy", { description: cause instanceof Error ? cause.message : "Check clipboard permissions and try again." });
@@ -150,7 +150,7 @@ export default function Scenarios() {
                             <TableCell className="truncate pl-4 font-mono text-xs text-muted-foreground">{test.id}</TableCell>
                             <TableCell><button type="button" className="block max-w-full truncate text-left font-medium hover:underline" onClick={(event) => { event.stopPropagation(); setViewKey(caseKey(test)); }}>{test.title}</button>{test.notes && <div className="truncate text-xs text-muted-foreground">{test.notes}</div>}</TableCell>
                             <TableCell><StatusBadge status={test.status} /></TableCell>
-                            <TableCell><div className="flex flex-wrap gap-1.5">{findings.length ? findings.map((finding) => <Link key={finding.id} href={findingHref(session.id, finding.id)} onClick={(event) => event.stopPropagation()} className="font-mono text-xs font-medium text-primary hover:underline">#{finding.id}</Link>) : <span className="text-xs text-muted-foreground">None</span>}</div></TableCell>
+                            <TableCell><div className="flex flex-wrap gap-1.5">{findings.length ? findings.map((finding) => <Link key={finding.id} href={findingHref(session.id, finding.id)} onClick={(event) => event.stopPropagation()} className="font-mono text-xs font-medium text-primary hover:underline">{findingKey(session.id, finding.id)}</Link>) : <span className="text-xs text-muted-foreground">None</span>}</div></TableCell>
                             <TableCell className="pr-4 text-xs text-muted-foreground">{findings.some((finding) => finding.screenshot || finding.replay?.segments.length) ? `${findings.filter((finding) => finding.screenshot).length} screenshots · ${findings.filter((finding) => finding.replay?.segments.length).length} clips` : "No artifacts linked"}</TableCell>
                           </TableRow>
                         );
@@ -170,7 +170,7 @@ export default function Scenarios() {
           <Section title="Source"><dl className="space-y-1.5 text-sm"><div>Agent: <span className="font-medium">{viewing.workerName}</span></div><div className="font-mono text-xs break-all text-muted-foreground">{viewing.workerId}</div><div>Parent run: <Link className="font-mono text-xs text-primary hover:underline" href={runHref(session.id)}>{session.id}</Link></div></dl></Section>
           <Section title="Linked findings"><div className="space-y-2">{linkedFindings.length ? linkedFindings.map((finding) => (
             <div key={finding.id} className="rounded-lg border bg-card p-3">
-              <Link href={findingHref(session.id, finding.id)} className="text-sm font-medium text-primary hover:underline">#{finding.id} · {finding.title}</Link>
+              <Link href={findingHref(session.id, finding.id)} className="text-sm font-medium text-primary hover:underline">{findingKey(session.id, finding.id)} · {finding.title}</Link>
               <div className="mt-2 flex flex-wrap items-center gap-2"><SeverityBadge severity={finding.severity} /><ReplayBadge bug={finding} runStatus={session.status} />{finding.screenshot && <a href={artifactUrl(finding.sourceSessionId ?? session.id, finding.screenshot)} target="_blank" rel="noreferrer" className="text-xs font-medium text-primary hover:underline">Screenshot</a>}</div>
               {finding.sourceWorker && <div className="mt-2 text-xs text-muted-foreground">Source: {finding.sourceWorker}</div>}
             </div>
