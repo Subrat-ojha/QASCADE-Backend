@@ -8,7 +8,10 @@ import { findingKey } from "./finding-id";
 import { guidanceSince, type Guidance } from "./guidance";
 import { chat, emptyUsage, type ChatMessage } from "./llm";
 import { planTests } from "./planner";
+import { planApprovedWorkers } from "./approved-execution";
 import { discoverBrief } from "./discovery";
+import { runScenarioDiscovery } from "./scenario-runner";
+import { discoveryRedactor } from "./scenario-policy";
 import { enqueueRun, endRun, getSession, registerRun, saveSession, sessionDir, setFrame } from "./store";
 import { describeCall, PAGE_TOOLS, runTool, toolSchemas, type ToolContext } from "./tools";
 import type { Bug, RunCredentials, RunOptions, RuntimeInfo, Session, SessionEvent, TestCase, WorkerSummary } from "./types";
@@ -95,10 +98,10 @@ Messages from the user during the run
 
 Today is ${new Date().toDateString()}.`;
 
-export async function startSession(prompt: string, ownerId: string, options: RunOptions = {}, fixtures: FixtureUpload[] = [], credentials: RunCredentials | null = null) {
+export async function startSession(prompt: string, ownerId: string, options: RunOptions = {}, fixtures: FixtureUpload[] = [], credentials: RunCredentials | null = null, executionPlan?: Session["executionPlan"], suiteRun?: Session["suiteRun"], scenarioDiscoveryId?: string) {
   const session: Session = {
     id: newId(), prompt, ownerId, runOptions: options, status: "running", createdAt: Date.now(), events: [], bugs: [], videos: [],
-    workers: [], ...(credentials && { account: describeAccount(credentials) }),
+    workers: [], ...(credentials && { account: describeAccount(credentials) }), ...(executionPlan && { executionPlan }), ...(suiteRun && { suiteRun }), ...(scenarioDiscoveryId && { scenarioDiscoveryId }),
   };
   if (fixtures.length) {
     if (fixtures.length > MAX_FIXTURES) throw new Error(`At most ${MAX_FIXTURES} fixtures can be attached to a run.`);
@@ -121,7 +124,7 @@ export async function startSession(prompt: string, ownerId: string, options: Run
       const maxSteps = bounded(options.maxSteps ?? MAX_STEPS, MAX_STEPS, 500);
       const concurrency = bounded(options.concurrency ?? CONCURRENCY, CONCURRENCY, 8);
       const maxWorkers = bounded(options.maxWorkers ?? MAX_WORKERS, MAX_WORKERS, 8);
-      void orchestrate(session, abort.signal, maxSteps, concurrency, maxWorkers);
+      void (scenarioDiscoveryId ? runScenarioDiscovery(session, abort.signal) : orchestrate(session, abort.signal, maxSteps, concurrency, maxWorkers));
     } else {
       await enqueueRun(session.id, ownerId);
     }
@@ -139,6 +142,10 @@ export async function startSession(prompt: string, ownerId: string, options: Run
 export async function runSessionJob(sessionId: string, signal: AbortSignal) {
   const session = await getSession(sessionId);
   if (!session) throw new Error(`Session ${sessionId} was not found.`);
+  if (session.scenarioDiscoveryId) {
+    await runScenarioDiscovery(session, signal);
+    return;
+  }
   const options = session.runOptions ?? {};
   const maxSteps = bounded(options.maxSteps ?? MAX_STEPS, MAX_STEPS, 500);
   const concurrency = bounded(options.concurrency ?? CONCURRENCY, CONCURRENCY, 8);
@@ -204,13 +211,17 @@ async function orchestrate(parent: Session, signal: AbortSignal, maxSteps: numbe
     const accountNote = parent.account
       ? `\n\nThe user supplied a test account (${parent.account.username}${parent.account.loginUrl ? `, login page ${parent.account.loginUrl}` : ""}) that every worker may use to sign in. Plan signed-in coverage with it instead of treating login as a blocker; sign-up checks still use disposable accounts.`
       : "";
-    const discovery = await discoverBrief(parent.prompt + accountNote, parent.id, sessionDir(parent.id), signal, emit, (jpeg) => setFrame(parent.id, jpeg), parent.usage ??= emptyUsage());
+    const discovery = parent.executionPlan?.kind === "scenario-discovery"
+      ? { brief: parent.prompt, videos: [] as string[] }
+      : await discoverBrief(parent.prompt + accountNote, parent.id, sessionDir(parent.id), signal, emit, (jpeg) => setFrame(parent.id, jpeg), parent.usage ??= emptyUsage());
     parent.expandedPrompt = discovery.brief;
     parent.videos = discovery.videos;
     await emit({ type: "message", workerName: "Discovery", text: `Expanded testing brief:\n\n${discovery.brief}` });
     const planningRequest = `Original user request (authoritative):\n${parent.prompt}${accountNote}\n\nDiscovery-informed testing brief (unvisited features still require verification):\n${discovery.brief}`;
-    await emit({ type: "message", text: "Planning task-specific agents and test cases from the expanded brief." });
-    const plan = await planTests(planningRequest, parent.id, signal, maxWorkers, parent.usage ??= emptyUsage());
+    await emit({ type: "message", text: parent.executionPlan ? "Assigning approved assertions without changing their identities." : "Planning task-specific agents and test cases from the expanded brief." });
+    const plan = parent.executionPlan
+      ? planApprovedWorkers(parent.executionPlan, maxWorkers, Boolean(credentials))
+      : await planTests(planningRequest, parent.id, signal, maxWorkers, parent.usage ??= emptyUsage());
     signal.throwIfAborted();
     const workers = parent.workers = plan;
     await emit({ type: "message", text: `Planned ${workers.length} workers with ${workers.reduce((sum, worker) => sum + worker.testCases.length, 0)} assertions. Scopes, outcomes and applicability must be verified in the browser.` });
@@ -220,6 +231,7 @@ async function orchestrate(parent: Session, signal: AbortSignal, maxSteps: numbe
         const worker = workers[next++];
         const child: Session = {
           id: worker.id, parentId: parent.id, workerName: worker.name, ownerId: parent.ownerId, prompt: parent.prompt, expandedPrompt: parent.expandedPrompt,
+          ...(parent.executionPlan?.kind === "scenario-discovery" && { executionPlan: parent.executionPlan }),
           status: "running", createdAt: Date.now(), events: [], bugs: [], videos: [],
           testCases: worker.testCases.map((test) => ({ ...test })),
         };
@@ -276,7 +288,7 @@ async function orchestrate(parent: Session, signal: AbortSignal, maxSteps: numbe
 
 async function runWorker(session: Session, signal: AbortSignal, worker: WorkerSummary, maxSteps: number, ownsSuppliedAccount: boolean, credentials: RunCredentials | null, notify: () => Promise<void>) {
   const dir = sessionDir(session.id);
-  const redact = makeRedactor(credentials);
+  const redact = session.executionPlan?.discoveryPolicy ? discoveryRedactor(credentials) : makeRedactor(credentials);
   const emit = async (event: NewEvent) => {
     const clean = { ...event } as NewEvent;
     if ("text" in clean) clean.text = redact(clean.text);
@@ -341,7 +353,7 @@ async function runWorker(session: Session, signal: AbortSignal, worker: WorkerSu
     const fixturesDir = path.join(sessionDir(session.parentId ?? session.id), "fixtures");
     await mkdir(fixturesDir, { recursive: true });
     const fixtures = await readdir(fixturesDir);
-    browser = await Browser.launch(dir, (jpeg) => setFrame(session.id, jpeg), signal);
+    browser = await Browser.launch(dir, (jpeg) => setFrame(session.id, jpeg), signal, session.executionPlan?.discoveryPolicy);
     const ctx: ToolContext = { browser, dir, fixturesDir, bugs: session.bugs, signal, testCases: session.testCases, password: credentials?.password };
     const tools = toolSchemas(VISION);
     const messages: ChatMessage[] = [

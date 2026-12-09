@@ -86,7 +86,7 @@ export default function Scenarios() {
 
   return (
     <>
-      <PageHeader title="Test cases" description="Cases recorded by agents during a run, grouped by agent. Statuses and notes are agent observations, not a reusable or independently verified suite." actions={<Button asChild><Link href="/exploration"><Plus />New test run</Link></Button>} />
+      <PageHeader title="Test cases" description="Recorded agent observations, grouped by run. Promote a case into a regression suite as a draft, then review its actions and expected outcome before enabling it." actions={<><Button variant="outline" asChild><Link href={runId ? `/regression-suites?from=${encodeURIComponent(runId)}` : "/regression-suites"}>Regression suites</Link></Button><Button asChild><Link href="/exploration"><Plus />New test run</Link></Button></>} />
       <Card className="flex-row flex-wrap items-center gap-3 px-4 py-3">
         <span className="text-sm font-medium">Run</span>
         <Select value={runId ?? undefined} onValueChange={selectRun}>
@@ -163,7 +163,7 @@ export default function Scenarios() {
           })}
         </div>
       </>}
-      <Drawer open={!!viewing} onClose={closeDetails} title={viewing?.title} subtitle={viewing && <span className="flex flex-wrap items-center gap-2"><StatusBadge status={viewing.status} /><span className="font-mono">{viewing.id}</span>·<span>{viewing.workerName}</span></span>} footer={viewing && <><Button variant="outline" onClick={() => void copyCase(viewing)}><Copy />Copy case</Button><Button asChild><Link href={runHref(viewing.runId)}><ExternalLink />Open run</Link></Button></>}>
+      <Drawer open={!!viewing} onClose={closeDetails} title={viewing?.title} subtitle={viewing && <span className="flex flex-wrap items-center gap-2"><StatusBadge status={viewing.status} /><span className="font-mono">{viewing.id}</span>·<span>{viewing.workerName}</span></span>} footer={viewing && <><Button variant="outline" onClick={() => void copyCase(viewing)}><Copy />Copy case</Button><Button variant="outline" asChild><Link href={`/regression-suites?${new URLSearchParams({ from: viewing.runId, worker: viewing.workerId, case: viewing.id })}`}><Plus />Save to suite</Link></Button><Button asChild><Link href={runHref(viewing.runId)}><ExternalLink />Open run</Link></Button></>}>
         {viewing && session && <div className="space-y-6 p-5">
           <div className="flex flex-wrap items-center gap-2"><Badge tone="blue">Read-only record</Badge><span className="text-xs text-muted-foreground">Run started {formatDate(session.createdAt)}</span></div>
           <Section title="Notes"><p className="rounded-lg border bg-card p-3 text-sm whitespace-pre-wrap text-muted-foreground">{viewing.notes || "No notes were saved for this case."}</p></Section>
@@ -175,7 +175,7 @@ export default function Scenarios() {
               {finding.sourceWorker && <div className="mt-2 text-xs text-muted-foreground">Source: {finding.sourceWorker}</div>}
             </div>
           )) : <p className="text-sm text-muted-foreground">No findings are linked to this case, and no case-level artifacts are indexed.</p>}</div></Section>
-          <p className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">This records what the agent reported during this run. It is not an editable test definition, and cases cannot be run on their own or used as regression checks.</p>
+          <p className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">This is an immutable observation from a past run, not an editable test definition. Save it to a regression suite as a draft candidate; review repeatable actions and expected outcomes before enabling it. The historical result is never copied as a new pass.</p>
         </div>}
       </Drawer>
     </>

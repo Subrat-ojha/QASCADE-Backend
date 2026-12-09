@@ -6,7 +6,19 @@ export function getPool(): pg.Pool {
   if (!g.__qaPool) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is not configured. Add the Neon Postgres variables to the server environment.");
-    g.__qaPool = new pg.Pool({ connectionString, max: 6 });
+    const pool = new pg.Pool({
+      connectionString,
+      max: 6,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 15_000,
+      keepAlive: true,
+    });
+    // Neon poolers can close idle clients. Without this handler, pg emits an
+    // unhandled 'error' event and the worker process crashes.
+    pool.on("error", (error) => {
+      console.error("Unexpected idle PostgreSQL client error:", error.message);
+    });
+    g.__qaPool = pool;
   }
   return g.__qaPool;
 }

@@ -4,6 +4,8 @@ import path from "node:path";
 import { chromium, type Browser as PlaywrightBrowser, type BrowserContext, type Page } from "playwright";
 import { checkTargetUrl, isSafeRequestUrl } from "./safety";
 import type { Bug, ConsoleEntry, ConsoleLevel, NetworkEntry, ReplaySegment } from "./types";
+import { controlDecision, navigationDecision, requestDecision, type DiscoveryLoginPhase, type ObservedControl } from "./scenario-policy";
+import type { DiscoveryConfig } from "./scenario-types";
 
 const MAX_SNAPSHOT_CHARS = 20_000;
 const MAX_PENDING_LOGS = 10_000;
@@ -91,6 +93,7 @@ export class Browser {
   private closing?: Promise<string[]>;
   private context!: BrowserContext;
   private readonly cancelled = Promise.withResolvers<void>();
+  private loginPhase?: DiscoveryLoginPhase;
   private readonly onAbort = () => {
     this.cancelled.resolve();
     void this.close().catch((error) => this.recordingError("finish browser recording cleanup", error));
@@ -101,14 +104,15 @@ export class Browser {
     private dir: string,
     private onFrame: (jpeg: Buffer) => void,
     private signal: AbortSignal,
+    private discoveryPolicy?: DiscoveryConfig,
   ) {
     signal.addEventListener("abort", this.onAbort, { once: true });
   }
 
   /** `onFrame` receives live JPEG frames of the active tab. Each tab is also recorded to a video file. */
-  static async launch(dir: string, onFrame: (jpeg: Buffer) => void, signal: AbortSignal) {
+  static async launch(dir: string, onFrame: (jpeg: Buffer) => void, signal: AbortSignal, discoveryPolicy?: DiscoveryConfig) {
     signal.throwIfAborted();
-    const b = new Browser(chromium.launch({ headless: process.env.HEADLESS !== "false" }), dir, onFrame, signal);
+    const b = new Browser(chromium.launch({ headless: process.env.HEADLESS !== "false" }), dir, onFrame, signal, discoveryPolicy);
     try {
       if (signal.aborted) b.onAbort();
       await Promise.race([
@@ -133,13 +137,45 @@ export class Browser {
   private async initialize() {
     const browser = await this.browser;
     if (this.closing) return;
-    const context = await browser.newContext({ viewport: VIEWPORT });
+    const context = await browser.newContext({ viewport: VIEWPORT, ...(this.discoveryPolicy && { serviceWorkers: "block" as const, acceptDownloads: false }) });
     if (this.closing) return;
     this.context = context;
     context.setDefaultTimeout(10_000);
     await context.route("**/*", async (route) => {
-      if (await isSafeRequestUrl(route.request().url())) await route.continue();
-      else await route.abort("blockedbyclient");
+      const request = route.request();
+      const reason = this.discoveryPolicy ? requestDecision(request.url(), request.method(), request.isNavigationRequest(), this.discoveryPolicy, this.loginPhase) : undefined;
+      if (!reason && await isSafeRequestUrl(request.url())) {
+        if (request.method() === "POST" && this.loginPhase) this.loginPhase.requests++;
+        if (this.discoveryPolicy) {
+          try {
+            const response = await route.fetch({ maxRedirects: 0 });
+            const location = response.headers().location;
+            if (location && response.status() >= 300 && response.status() < 400) {
+              const destination = new URL(location, request.url()).href;
+              const redirectReason = requestDecision(destination, request.method(), request.isNavigationRequest(), this.discoveryPolicy, this.loginPhase);
+              if (redirectReason || !await isSafeRequestUrl(destination)) {
+                this.note("Redirect blocked by discovery safety policy.");
+                await route.abort("blockedbyclient");
+                return;
+              }
+            }
+            await route.fulfill({ response });
+          } catch {
+            this.note("Discovery request could not be completed under the safety policy.");
+            await route.abort("failed").catch(() => {});
+          }
+        } else {
+          await route.continue();
+        }
+      } else {
+        this.note(`Request blocked by browser safety policy${reason ? `: ${reason}` : "."}`);
+        await route.abort("blockedbyclient");
+      }
+    });
+    if (this.discoveryPolicy) await context.routeWebSocket("**/*", async (socket) => {
+      await isSafeRequestUrl(socket.url());
+      this.note("WebSocket traffic was blocked by discovery safety policy.");
+      socket.close({ code: 1008, reason: "Discovery restricted-action policy" });
     });
     context.on("page", (p) => this.attach(p));
     const page = await context.newPage();
@@ -407,8 +443,13 @@ export class Browser {
       this.note(`Request failed: ${r.method()} ${r.url()}${error ? ` (${error})` : ""}`);
     });
     p.on("dialog", (d) => {
-      this.note(`Dialog (${d.type()}) accepted automatically: ${d.message()}`);
-      d.accept().catch(() => {});
+      if (this.discoveryPolicy) {
+        this.note(`Dialog (${d.type()}) dismissed by discovery safety policy.`);
+        d.dismiss().catch(() => {});
+      } else {
+        this.note(`Dialog (${d.type()}) accepted automatically: ${d.message()}`);
+        d.accept().catch(() => {});
+      }
     });
     p.on("download", async (d) => {
       const name = path.basename(d.suggestedFilename());
@@ -492,15 +533,55 @@ export class Browser {
   async screenshot() {
     const name = `shot-${String(++this.shots).padStart(3, "0")}.jpg`;
     try {
-      await this.page.screenshot({ path: path.join(this.dir, name), type: "jpeg", quality: 60 });
+      await this.page.screenshot({ path: path.join(this.dir, name), type: "jpeg", quality: 60, ...(this.discoveryPolicy && { mask: [this.page.locator("input, textarea, [contenteditable=true]")] }) });
       return name;
     } catch {
       return undefined;
     }
   }
 
+  private openLoginWindow() {
+    if (!this.loginPhase) this.loginPhase = { origin: new URL(this.page.url()).origin, until: Date.now() + 10_000, requests: 0 };
+  }
+
+  private async authorizeLogin(): Promise<boolean> {
+    if (!this.discoveryPolicy?.allowLogin || !/\/(?:auth|login|signin|sign-in|session)(?:\/|$)/i.test(new URL(this.page.url()).pathname) || /register|signup|sign-up|reset|forgot/i.test(this.page.url())) return false;
+    return this.page.locator("input[type=password]:visible").count().then((count) => count === 1);
+  }
+
+  private async authorizeInteraction(ref: string, kind: "click" | "fill"): Promise<boolean> {
+    if (!this.discoveryPolicy) return false;
+    const locator = this.page.getByRef(ref);
+    const metadata = await locator.evaluate((element) => {
+      const node = element as HTMLElement;
+      const input = element as HTMLInputElement;
+      const role = node.getAttribute("role");
+      const label = node.getAttribute("aria-label") || (input.labels ? Array.from(input.labels).map((label) => label.textContent).join(" ") : "") || node.textContent || node.getAttribute("placeholder") || "";
+      return {
+        kind: node.tagName === "A" ? "link" : role === "tab" ? "tab" : node.hasAttribute("aria-expanded") || node.tagName === "SUMMARY" ? "expander" : "button",
+        label: label.trim(), href: node.tagName === "A" ? (element as HTMLAnchorElement).href : undefined,
+        disabled: input.disabled || node.getAttribute("aria-disabled") === "true",
+        loginForm: !!node.closest("form")?.querySelector("input[type=password]") && !!node.closest("form")?.querySelector('input[type=email], input[autocomplete=username], input[name*=user], input[name*=email]'),
+        form: !!node.closest("form"), type: input.type, name: input.name,
+        selected: node.getAttribute("aria-selected") === "true", expanded: node.getAttribute("aria-expanded") === "true",
+      };
+    });
+    const login = await this.authorizeLogin();
+    if (login && metadata.loginForm && (kind === "fill" && /^(?:password|email|text)$/.test(metadata.type) && /password|email|user|login/i.test(`${metadata.label} ${metadata.name} ${metadata.type}`) || kind === "click" && /^(?:sign\s*in|log\s*in|login|continue)$/i.test(metadata.label))) {
+      if (kind === "click") this.openLoginWindow();
+      return true;
+    }
+    const reason = controlDecision({ ...metadata, kind: metadata.kind as ObservedControl["kind"] }, this.discoveryPolicy);
+    if (reason || kind === "fill" && !this.discoveryPolicy.allowedInteractions.includes(metadata.label)) throw new Error(`Discovery action blocked: ${reason ?? "field input was not explicitly authorized"}`);
+    return false;
+  }
+
   async navigate(url: string) {
     this.notePageAction();
+    if (this.discoveryPolicy) {
+      const reason = navigationDecision(url, this.discoveryPolicy);
+      if (reason) throw new Error(`Discovery navigation blocked: ${reason}`);
+    }
     const checked = await checkTargetUrl(url);
     if (!checked.ok) throw new Error(`Navigation blocked: ${checked.reason}.`);
     await this.page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -509,6 +590,7 @@ export class Browser {
 
   async click(ref: string) {
     this.notePageAction();
+    await this.authorizeInteraction(ref, "click");
     await this.page.getByRef(ref).click();
     await this.settle();
   }
@@ -516,19 +598,33 @@ export class Browser {
   async type(ref: string, text: string, submit?: boolean) {
     this.notePageAction();
     const el = this.page.getByRef(ref);
+    const login = await this.authorizeInteraction(ref, "fill");
+    if (this.discoveryPolicy && submit && !login) throw new Error("Discovery does not permit implicit form submission.");
     await el.fill(text);
+    if (submit && login) this.openLoginWindow();
     if (submit) await el.press("Enter");
     await this.settle();
   }
 
   async press(key: string) {
     this.notePageAction();
+    if (this.discoveryPolicy && !/^(?:Tab|Shift\+Tab|Escape|Arrow(?:Up|Down|Left|Right)|PageUp|PageDown|Home|End)$/.test(key)) {
+      const focusedLoginControl = await this.page.locator(":focus").evaluate((element) => {
+        const form = element.closest("form");
+        if (!form?.querySelector("input[type=password]") || !form.querySelector('input[type=email], input[autocomplete=username], input[name*=user], input[name*=email]')) return false;
+        const input = element as HTMLInputElement;
+        return element.tagName === "INPUT" && /^(?:password|email|text)$/.test(input.type) || /^(?:sign\s*in|log\s*in|login|continue)$/i.test(element.getAttribute("aria-label") || element.textContent || "");
+      }).catch(() => false);
+      if (key !== "Enter" || !focusedLoginControl || !await this.authorizeLogin()) throw new Error("Discovery blocks keyboard activation outside an authorized login.");
+      this.openLoginWindow();
+    }
     await this.page.keyboard.press(key);
     await this.settle();
   }
 
   async selectOption(ref: string, value: string) {
     this.notePageAction();
+    await this.authorizeInteraction(ref, "fill");
     await this.page.getByRef(ref).selectOption(value);
     await this.settle();
   }
@@ -560,6 +656,7 @@ export class Browser {
 
   async upload(ref: string, file: string) {
     this.notePageAction();
+    if (this.discoveryPolicy) throw new Error("Uploads require a separate authorized testing run, not restricted discovery validation.");
     const [chooser] = await Promise.all([this.page.waitForEvent("filechooser"), this.page.getByRef(ref).click()]);
     await chooser.setFiles(file);
     await this.settle();

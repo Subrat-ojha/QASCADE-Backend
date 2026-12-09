@@ -1,3 +1,5 @@
+import type { DiscoveryConfig } from "./scenario-types";
+
 export type Severity = "critical" | "high" | "medium" | "low";
 
 export type ConsoleLevel = "error" | "warning" | "info" | "debug" | "log";
@@ -138,6 +140,11 @@ export type Session = {
   workerName?: string;
   testCases?: TestCase[];
   workers?: WorkerSummary[];
+  /** Approved assertions retain their identities across reruns; never re-planned. */
+  executionPlan?: { kind: "change-impact" | "regression-suite" | "scenario-discovery"; sourceId: string; tests: Pick<TestCase, "id" | "title">[]; discoveryPolicy?: DiscoveryConfig };
+  suiteRun?: { suiteId: string; executionId: string; suiteRevision: number };
+  /** Runs bounded exploration instead of starting assertion workers. */
+  scenarioDiscoveryId?: string;
   /** Disposable inbox of this worker session, if the worker created one. */
   inbox?: WorkerInbox;
   /** Test account supplied with the run, without its password. */

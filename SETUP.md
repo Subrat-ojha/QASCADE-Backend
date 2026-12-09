@@ -145,7 +145,45 @@ Expected output:
 Database schema applied.
 ```
 
-The schema is `db/schema.sql`; it creates `qa_sessions` and `qa_jobs`.
+The schema is `db/schema.sql`; it creates sessions, queue jobs and optional integration tables. Re-run this command after pulling schema changes.
+
+### GitHub Change Impact (optional)
+
+1. Register a GitHub **OAuth App** in GitHub developer settings.
+2. Set its authorization callback to `<APP_URL>/api/integrations/github/callback`.
+3. Set `APP_URL`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on the web server, with the same strong `CREDENTIALS_KEY` (or `NEON_AUTH_COOKIE_SECRET`) used for encryption.
+4. Apply the schema above, restart the web app, then open **Change Impact → Connect GitHub**. Each signed-in QASCADE user authorizes their own GitHub account.
+5. Choose a repository and open pull request. QASCADE fetches changes and immutable base/head source snapshots, traces supported JS/TS imports and asks the configured model for a test plan using relevant prior run observations.
+6. Review the plan, then run the selected checks. Successful GitHub deployment URLs for the exact commits are filled automatically. If your CI does not publish deployments to GitHub, supply the deployment URLs; QASCADE does not build/deploy repositories. Optional base/changed runs compare recorded case outcomes with evidence links.
+
+GitHub OAuth's `repo` scope includes write permissions; QASCADE uses only read requests. Tokens are encrypted, owner-scoped, never sent to the model, and removable with **Disconnect**. Revoke the authorization in GitHub to revoke the grant itself. Private repository snippets are sent to your configured LLM provider for analysis.
+
+Both browser runs use the normal worker, safety rules and per-user limits. If only one run starts before a capacity/rate limit, its link is saved; wait for capacity and use **Launch remaining deployment** with the same selections and URLs. Recheck account/fixture prerequisites for the remaining run. PR revision changes require a fresh analysis. This is static dependency and semantic impact selection, not instrumented per-test source coverage or pixel-perfect replay; incomplete source evidence and missing results are explicitly reported.
+
+### Regression suites
+
+1. Re-run `npm run db:migrate`, then restart the web app and worker. The schema preserves existing Change Impact case plans while moving both features onto the shared approved-assertion executor.
+2. Open **Regression Suite**, create a named suite and choose its default deployment URL.
+3. Add explicit assertions with preconditions, ordered actions and expected outcomes, or use **Test cases → Save to suite** / **Import recorded cases**. Imported observations are draft candidates, not automatically trusted expectations. Review and enable each intended check.
+4. Save optional encrypted test-account details and up to five fixture files (10 MiB each). Saved fixtures are versioned by content; a queued run or retry keeps its original file snapshot.
+5. Use **Run suite** to execute all enabled checks or a selected subset. Assertions keep stable IDs and are not re-planned or weakened by the model. Each execution retains its suite revision, environment, selected cases and evidence. Cases inside a worker share that worker's browser; provide independent setup per assertion. A supplied account uses one owning worker.
+6. **Schedule & CI** enables intervals of 1–168 hours in queue mode. Keep `npm run worker` running: its dispatcher checks due schedules every 30 seconds. Missed intervals do not produce a catch-up burst. A suite cannot overlap itself; quota/capacity/startup failures stay visible instead of becoming green results.
+7. Create a suite-scoped CI token, copy it once into your CI secret store, and call `POST /api/regression-suites/<suiteId>/trigger` with a Bearer token and a unique stable `requestKey` per pipeline attempt. Retrying the same key returns the same execution. Poll `GET` on that endpoint with `?executionId=<id>`. Only `execution.result.status = "passed"` is a passing gate; a subset pass is not a full-suite verdict. Rotate/revoke tokens from the UI. Token callers cannot read passwords or change saved credentials.
+
+Failed/blocked retries are separate executions of the original snapshot; the first failure is retained. Missing, skipped, stopped and unverified cases are non-passes. Editing creates a new definition revision; archiving disables future scheduling/CI while preserving run history. No automatic assertion deletion, quarantine, baseline acceptance, pixel comparison or deterministic replay is implied.
+
+### Scenario Discovery
+
+1. Re-run `npm run db:migrate`, then restart the web app and queue worker. Open **Scenario Discovery** and enter the deployment URL; a goal, requirements and existing discovery are optional context.
+2. Set the role, allowed navigation domains, included/excluded paths and finite exploration budgets. Use a disposable staging environment. Discovery restricts actions by default; explicit interaction labels do not authorize purchases, deletion, account/security changes or real outbound messages. Request filtering is a safeguard, not a guarantee that arbitrary websites have no side effects.
+3. For a signed-in area, explicitly authorize login and supply a dedicated test account. Credentials are encrypted for that exploration and removed when it ends. Later validation/rediscovery needs credentials again; no authenticated browser state is retained for reuse.
+4. Inspect observed states, executed transitions, screenshots, untried actions and blockers. An exhausted budget, inaccessible login or excluded flow stays a visible coverage gap. There is no whole-site coverage percentage or automatic passing verdict.
+5. Review candidate setup, ordered actions and expected outcome. Observed behavior is not automatically intended behavior: explicitly approve the expectation before validation or promotion. Hypothesized branches remain labeled; changing an expectation creates a new revision and does not rewrite earlier validation attempts.
+6. Validate reviewed candidates through the ordinary browser worker. Results retain stable case IDs, frozen candidate revisions and evidence. Missing or blocked assertions are not passes; retries retain the earlier attempts.
+7. Promote reviewed candidates into an existing Regression Suite as disabled drafts, with discovery provenance. Review and explicitly enable them there before scheduled/CI execution. A known-failing or unvalidated regression candidate can be preserved, but promotion itself never proves it passes.
+8. Rediscover a scoped area to propose changes without replacing old reviewed assertions. A previously observed candidate missed by a partial crawl is not deleted.
+
+Discovery shares normal run quotas, queue heartbeat/cancellation and artifact ownership checks. Browser/model budgets bound work; provider-reported token usage is retained. This is browser exploration and candidate authoring—not production-user recording, deterministic replay, instrumented code coverage, autonomous assertion healing or visual-baseline comparison.
 
 ---
 

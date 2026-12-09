@@ -36,6 +36,9 @@ const WORKSPACE: Page[] = [
   { href: "/exploration", label: "New test run", icon: Plus, hint: "Describe what to test" },
   { href: "/exploration/live", label: "Live run", icon: Radio, hint: "Watch agents work" },
   { href: "/bugs", label: "Findings", icon: Bug, hint: "Agent-reported bugs" },
+  { href: "/change-impact", label: "Change Impact", icon: GitCompareArrows, hint: "Analyze pull requests and verify affected journeys" },
+  { href: "/scenario-discovery", label: "Scenario Discovery", icon: Compass, hint: "Explore states and review evidence-linked scenarios" },
+  { href: "/regression-suites", label: "Regression Suite", icon: Workflow, hint: "Saved assertions, scheduled checks and run history" },
 ];
 const MORE: Page[] = [
   { href: "/executions", label: "Executions", icon: PlayCircle, hint: "Run history and logs" },
@@ -43,11 +46,8 @@ const MORE: Page[] = [
   { href: "/settings", label: "Settings", icon: Settings, hint: "Appearance and runtime" },
 ];
 const PLANNED: { label: string; icon: LucideIcon }[] = [
-  { label: "Change Impact", icon: GitCompareArrows },
   { label: "Defect Prevention", icon: ShieldCheck },
-  { label: "Scenario Discovery", icon: Compass },
   { label: "Failure Investigation", icon: SearchCode },
-  { label: "Regression Suite", icon: Workflow },
 ];
 const ALL_PAGES = [...WORKSPACE, ...MORE];
 

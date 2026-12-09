@@ -9,7 +9,10 @@ services:
       NODE_ENV: production
       PORT: "3000"
     ports:
-      - "3211:3000"
+      - target: 3000
+        published: "3211"
+        host_ip: 127.0.0.1
+        protocol: tcp
     volumes:
       - qa-data:/app/data
     restart: unless-stopped

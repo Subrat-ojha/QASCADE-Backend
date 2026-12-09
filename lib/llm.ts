@@ -22,6 +22,7 @@ export async function chat(
   signal: AbortSignal,
   /** Accumulates the token usage the provider reports, for cost estimates. */
   usage?: TokenUsage,
+  options?: { maxTokens?: number },
 ): Promise<ChatMessage> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${BASE_URL}/chat/completions`, {
@@ -33,7 +34,7 @@ export async function chat(
         "User-Agent": "qa-agent/0.1",
         "x-opencode-session": `ses_${sessionId}`,
       },
-      body: JSON.stringify({ model: MODEL, messages, tools }),
+      body: JSON.stringify({ model: MODEL, messages, tools, ...(options?.maxTokens !== undefined && { max_tokens: options.maxTokens }) }),
     });
     if (res.ok) {
       const data = await res.json();

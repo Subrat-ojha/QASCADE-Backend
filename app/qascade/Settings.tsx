@@ -79,7 +79,7 @@ export default function Settings() {
               <CardContent className="space-y-3 text-sm leading-relaxed text-muted-foreground">
                 <p>Start a testing brief, watch agents work in real browsers, review recorded case outcomes and check reported findings against their evidence.</p>
                 <p>A completed run is not an all-pass verdict. Findings can overlap, and recorded evidence does not by itself prove independent reproduction.</p>
-                <p>Each account owns its own runs. There are no simulated projects, subscriptions or saved regression suites.</p>
+                <p>Each account owns its runs and saved regression suites. Suite definitions are versioned separately from recorded outcomes; scheduled and CI reruns use the same browser worker and safety limits.</p>
               </CardContent>
             </Card>
           </>}

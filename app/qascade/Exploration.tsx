@@ -56,6 +56,7 @@ export default function Exploration() {
     setMessage(note?.trim() ? `${source.session.prompt}\n\nFollow-up instructions:\n${note.trim()}` : source.session.prompt);
   }, [from, note, source.session]);
 
+
   const targets = targetUrls(message);
   const ready = !!runtime?.configured && !!message.trim() && !starting && !(from && source.loading);
   const recent = sessions.slice(0, 12);

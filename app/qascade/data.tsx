@@ -2,6 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { FindingSummary, JiraIssueLink, RunCredentials, RunOptions, RuntimeInfo, Session, SessionSummary } from "@/lib/types";
+import type { GithubConnection, GithubPull, GithubRepository, ImpactDetail, ImpactSummary } from "@/lib/impact-types";
+import type { SuiteDetail, SuiteExecution, SuiteSummary } from "@/lib/suite-types";
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...init });
@@ -135,4 +137,36 @@ export function getJiraIssue(sessionId: string, bugId: number, signal?: AbortSig
 
 export function createJiraIssue(sessionId: string, bugId: number) {
   return requestJson<{ issue: JiraIssueLink; existing?: boolean; attachmentError?: string; warning?: string }>(jiraPath(sessionId, bugId), { method: "POST" });
+}
+
+const githubInterval = () => 60000;
+export function useGithubConnection() {
+  return useResource<GithubConnection>("/api/integrations/github", githubInterval);
+}
+export function useGithubRepositories(enabled: boolean) {
+  return useResource<{ repositories: GithubRepository[] }>(enabled ? "/api/integrations/github/repositories" : null, githubInterval);
+}
+export function useGithubPulls(repository: string) {
+  return useResource<{ pulls: GithubPull[] }>(repository ? `/api/integrations/github/pulls?repository=${encodeURIComponent(repository)}` : null, githubInterval);
+}
+const impactHistoryInterval = () => 15000;
+export function useImpactHistory() {
+  return useResource<{ impacts: ImpactSummary[] }>("/api/change-impact", impactHistoryInterval);
+}
+const impactInterval = (data: ImpactDetail | null) => !data || data.impact.status === "analyzing" || data.headStatus === "running" || data.baseStatus === "running" ? 3000 : null;
+export function useImpact(id: string | null) {
+  return useResource<ImpactDetail>(id ? `/api/change-impact/${encodeURIComponent(id)}` : null, impactInterval);
+}
+
+const suitesInterval = () => 15000;
+export function useRegressionSuites() {
+  return useResource<{ suites: SuiteSummary[] }>("/api/regression-suites", suitesInterval);
+}
+const suiteDetailInterval = (data: SuiteDetail | null) => data?.executions.some((execution) => execution.status === "running" || execution.status === "starting") ? 3000 : 15000;
+export function useRegressionSuite(id: string | null) {
+  return useResource<SuiteDetail>(id ? `/api/regression-suites/${encodeURIComponent(id)}` : null, suiteDetailInterval);
+}
+const suiteExecutionInterval = (data: { execution: SuiteExecution } | null) => !data || data.execution.status === "starting" || data.execution.status === "running" ? 2000 : null;
+export function useRegressionExecution(suiteId: string, executionId: string | null) {
+  return useResource<{ execution: SuiteExecution }>(executionId ? `/api/regression-suites/${encodeURIComponent(suiteId)}/runs/${encodeURIComponent(executionId)}` : null, suiteExecutionInterval);
 }

@@ -86,3 +86,125 @@ create table if not exists qa_run_credentials (
   ciphertext text not null,
   created_at timestamptz not null default now()
 );
+
+-- GitHub OAuth tokens are owner-scoped and encrypted; states are one-use and short lived.
+create table if not exists qa_github_connections (
+  owner_id text primary key,
+  github_user_id text not null,
+  login text not null,
+  ciphertext text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists qa_github_oauth_states (
+  state_hash text primary key,
+  owner_id text not null,
+  verifier text not null,
+  expires_at timestamptz not null
+);
+create index if not exists qa_github_oauth_states_expiry_idx on qa_github_oauth_states (expires_at);
+
+-- PR snapshots, selection provenance and paired run links; no repository credentials in payloads.
+create table if not exists qa_change_impacts (
+  id text primary key,
+  owner_id text not null,
+  repository text not null,
+  pull_number integer not null,
+  status text not null,
+  created_at timestamptz not null default now(),
+  launch_claimed boolean not null default false,
+  payload jsonb not null
+);
+create index if not exists qa_change_impacts_owner_created_idx on qa_change_impacts (owner_id, created_at desc);
+
+-- Preserve approved PR assertions during the shared execution-plan cutover.
+update qa_sessions
+   set payload = (payload - 'impactPlan') || jsonb_build_object('executionPlan',
+     jsonb_build_object('kind', 'change-impact', 'sourceId', payload->'impactPlan'->>'analysisId', 'tests', payload->'impactPlan'->'tests'))
+ where payload ? 'impactPlan';
+
+create table if not exists qa_regression_suites (
+  id text primary key,
+  owner_id text not null,
+  revision integer not null,
+  archived boolean not null default false,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists qa_regression_suites_owner_updated_idx on qa_regression_suites (owner_id, updated_at desc);
+
+create table if not exists qa_regression_suite_runs (
+  id text primary key,
+  suite_id text not null references qa_regression_suites(id),
+  owner_id text not null,
+  request_key text not null,
+  trigger text not null,
+  status text not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  unique (suite_id, request_key)
+);
+create index if not exists qa_regression_suite_runs_owner_suite_idx on qa_regression_suite_runs (owner_id, suite_id, created_at desc);
+create index if not exists qa_sessions_suite_execution_idx on qa_sessions ((payload->'suiteRun'->>'executionId')) where payload ? 'suiteRun';
+
+create table if not exists qa_suite_credentials (
+  suite_id text primary key references qa_regression_suites(id),
+  owner_id text not null,
+  ciphertext text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists qa_suite_schedules (
+  suite_id text primary key references qa_regression_suites(id),
+  owner_id text not null,
+  interval_minutes integer not null check (interval_minutes between 60 and 10080),
+  next_run_at timestamptz not null,
+  last_attempt_at timestamptz,
+  last_execution_id text,
+  last_error text,
+  updated_at timestamptz not null default now()
+);
+create index if not exists qa_suite_schedules_due_idx on qa_suite_schedules (next_run_at);
+
+create table if not exists qa_suite_ci_tokens (
+  suite_id text primary key references qa_regression_suites(id),
+  owner_id text not null,
+  token_hash text not null unique,
+  created_at timestamptz not null default now()
+);
+
+-- Bounded exploration is its own owner-scoped resource, not an assertion verdict.
+create table if not exists qa_scenario_discoveries (
+  id text primary key,
+  owner_id text not null,
+  revision integer not null,
+  status text not null,
+  session_id text references qa_sessions(id),
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists qa_scenario_discoveries_owner_created_idx
+  on qa_scenario_discoveries (owner_id, created_at desc);
+create unique index if not exists qa_scenario_discoveries_session_idx
+  on qa_scenario_discoveries (session_id) where session_id is not null;
+create index if not exists qa_sessions_scenario_discovery_idx
+  on qa_sessions ((payload->>'scenarioDiscoveryId')) where payload ? 'scenarioDiscoveryId';
+create index if not exists qa_sessions_scenario_validation_idx
+  on qa_sessions ((payload->'executionPlan'->>'sourceId'))
+  where payload->'executionPlan'->>'kind' = 'scenario-discovery';
+
+-- Idempotency reservations contain no credentials and commit before queued/inline startup.
+create table if not exists qa_scenario_discovery_requests (
+  owner_id text not null,
+  operation text not null,
+  request_key text not null,
+  discovery_id text not null references qa_scenario_discoveries(id),
+  signature text not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (owner_id, operation, request_key)
+);
+create index if not exists qa_scenario_discovery_requests_resource_idx
+  on qa_scenario_discovery_requests (discovery_id, owner_id);

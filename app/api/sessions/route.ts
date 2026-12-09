@@ -1,12 +1,9 @@
 import path from "node:path";
 import { connection } from "next/server";
-import { getRuntimeDefaults, startSession, type FixtureUpload } from "@/lib/agent";
+import type { FixtureUpload } from "@/lib/agent";
 import { requireUser, unauthorized } from "@/lib/auth/guard";
-import { assertCredentialsKey, parseCredentials } from "@/lib/credentials";
-import { checkTargetUrl } from "@/lib/safety";
-import { getUserUsage, listSessions } from "@/lib/store";
-import { targetUrls } from "@/lib/targets";
-import type { RunCredentials, RunOptions } from "@/lib/types";
+import { RunRequestError, startOwnedRun } from "@/lib/run-start";
+import { listSessions } from "@/lib/store";
 
 const MAX_FIXTURES = 5;
 const MAX_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -66,60 +63,11 @@ export async function POST(request: Request) {
     suppliedCredentials = record.credentials;
   }
 
-  if (typeof prompt !== "string" || !prompt.trim()) return fail("Enter what you want tested.");
-  const targets = targetUrls(prompt.trim());
-  if (!targets.length) return fail("Add the site URL you want tested.");
-  for (const target of targets) {
-    const checked = await checkTargetUrl(target);
-    if (!checked.ok) return fail(`Target ${target} is blocked: ${checked.reason}.`);
-  }
-
-  let credentials: RunCredentials | null;
   try {
-    credentials = parseCredentials(suppliedCredentials);
-    if (credentials) assertCredentialsKey();
-  } catch (error) {
-    return fail(error instanceof Error ? error.message : "Test account details are invalid.");
-  }
-  if (credentials?.loginUrl) {
-    const checked = await checkTargetUrl(credentials.loginUrl);
-    if (!checked.ok) return fail(`Login page ${credentials.loginUrl} is blocked: ${checked.reason}.`);
-  }
-
-  const options: RunOptions = {};
-  if (suppliedOptions !== undefined) {
-    if (suppliedOptions === null || typeof suppliedOptions !== "object" || Object.getPrototypeOf(suppliedOptions) !== Object.prototype) {
-      return fail("Options must be a plain JSON object.");
-    }
-    const { bounds } = getRuntimeDefaults();
-    for (const [key, value] of Object.entries(suppliedOptions)) {
-      if (!Object.hasOwn(bounds, key)) return fail("Unknown run option. Use maxWorkers, concurrency, or maxSteps.");
-      const name = key as keyof RunOptions;
-      if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 1 || value > bounds[name]) {
-        return fail(`${name} must be an integer from 1 to ${bounds[name]}.`);
-      }
-      options[name] = value;
-    }
-  }
-
-  if (!process.env.LLM_API_KEY) return fail("LLM_API_KEY is not set. Add it to the server environment and restart.");
-
-  const maxRunsPerDay = Math.max(1, Number(process.env.MAX_RUNS_PER_DAY) || 10);
-  const maxActiveRuns = Math.max(1, Number(process.env.MAX_ACTIVE_RUNS) || 2);
-  const maxWorkers = Math.max(1, Number(process.env.MAX_WORKERS_PER_USER) || 4);
-  const maxSteps = Math.max(1, Number(process.env.MAX_STEPS_PER_RUN) || 80);
-  const usage = await getUserUsage(user.id);
-  if (usage.runsToday >= maxRunsPerDay) return fail(`Daily run limit reached (${maxRunsPerDay}). Try again later.`, 429);
-  if (usage.activeRuns >= maxActiveRuns) return fail(`You already have ${maxActiveRuns} active runs. Wait for one to finish.`, 429);
-
-  options.maxWorkers = Math.min(options.maxWorkers ?? maxWorkers, maxWorkers);
-  options.maxSteps = Math.min(options.maxSteps ?? maxSteps, maxSteps);
-  options.concurrency = Math.min(options.concurrency ?? 2, 8);
-
-  try {
-    const session = await startSession(prompt.trim(), user.id, options, fixtures, credentials);
+    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, fixtures });
     return Response.json({ id: session.id });
   } catch (error) {
+    if (error instanceof RunRequestError) return fail(error.message, error.status);
     console.error("Failed to start session:", error);
     return Response.json({ error: "Unable to start the run. Check the server logs and try again." }, { status: 500 });
   }
