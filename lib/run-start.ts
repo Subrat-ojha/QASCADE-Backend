@@ -1,9 +1,10 @@
 import { getRuntimeDefaults, startSession, type FixtureUpload } from "./agent";
 import { assertCredentialsKey, parseCredentials } from "./credentials";
+import { isJiraLabel, jiraStatus } from "./jira";
 import { checkTargetUrl } from "./safety";
 import { getUserUsage } from "./store";
 import { targetUrls } from "./targets";
-import type { RunOptions, Session } from "./types";
+import type { JiraRunConfig, RunOptions, Session } from "./types";
 
 export class RunRequestError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -11,7 +12,7 @@ export class RunRequestError extends Error {
 
 /** Common policy for composer and repository-driven runs. Auth is enforced by each caller. */
 export async function startOwnedRun(ownerId: string, input: {
-  prompt: unknown; options?: unknown; credentials?: unknown; fixtures?: FixtureUpload[]; executionPlan?: Session["executionPlan"]; suiteRun?: Session["suiteRun"]; target?: string; scenarioDiscoveryId?: string;
+  prompt: unknown; options?: unknown; credentials?: unknown; jira?: unknown; fixtures?: FixtureUpload[]; executionPlan?: Session["executionPlan"]; suiteRun?: Session["suiteRun"]; target?: string; scenarioDiscoveryId?: string;
 }) {
   if (typeof input.prompt !== "string" || !input.prompt.trim()) throw new RunRequestError("Enter what you want tested.");
   const prompt = input.prompt.trim();
@@ -43,6 +44,7 @@ export async function startOwnedRun(ownerId: string, input: {
       options[name] = value;
     }
   }
+  const jira = parseJiraOptions(input.jira);
   if (!process.env.LLM_API_KEY) throw new RunRequestError("LLM_API_KEY is not set. Add it to the server environment and restart.");
   const maxRunsPerDay = Math.max(1, Number(process.env.MAX_RUNS_PER_DAY) || 10);
   const maxActiveRuns = Math.max(1, Number(process.env.MAX_ACTIVE_RUNS) || 2);
@@ -54,5 +56,22 @@ export async function startOwnedRun(ownerId: string, input: {
   options.maxWorkers = Math.min(options.maxWorkers ?? maxWorkers, maxWorkers);
   options.maxSteps = Math.min(options.maxSteps ?? maxSteps, maxSteps);
   options.concurrency = Math.min(options.concurrency ?? 2, 8);
-  return startSession(prompt, ownerId, options, input.fixtures ?? [], credentials, input.executionPlan, input.suiteRun, input.scenarioDiscoveryId);
+  return startSession(prompt, ownerId, options, input.fixtures ?? [], credentials, input.executionPlan, input.suiteRun, input.scenarioDiscoveryId, jira);
+}
+
+/** { retestKnown?: boolean, autoFile?: boolean, label?: string }; both flags false means no Jira link. */
+function parseJiraOptions(value: unknown): JiraRunConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) throw new RunRequestError("Jira options must be a plain JSON object.");
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => !["retestKnown", "autoFile", "label"].includes(key))) throw new RunRequestError("Unknown Jira option. Use retestKnown, autoFile or label.");
+  if ((record.retestKnown !== undefined && typeof record.retestKnown !== "boolean") || (record.autoFile !== undefined && typeof record.autoFile !== "boolean")) throw new RunRequestError("Jira retestKnown and autoFile must be true or false.");
+  const retestKnown = record.retestKnown === true;
+  const autoFile = record.autoFile === true;
+  if (!retestKnown && !autoFile) return undefined;
+  if (!jiraStatus().configured) throw new RunRequestError("Jira is not configured on the server.");
+  const label = typeof record.label === "string" ? record.label.trim() : "";
+  if (record.label !== undefined && typeof record.label !== "string") throw new RunRequestError("The Jira label must be text.");
+  if (label && !isJiraLabel(label)) throw new RunRequestError("Jira labels may contain only letters, digits, dot, dash and underscore (no spaces).");
+  return { retestKnown, autoFile, ...(label && { label }) };
 }

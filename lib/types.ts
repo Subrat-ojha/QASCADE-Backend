@@ -43,6 +43,8 @@ export type Bug = {
   replay?: { kind: "reproduction" | "context"; segments: ReplaySegment[] };
   sourceSessionId?: string;
   sourceWorker?: string;
+  /** Key of the known Jira issue this finding re-confirms (from report_bug known_issue); such findings are never filed again. */
+  jiraKey?: string;
 };
 
 export type SessionEvent = { at: number; workerId?: string; workerName?: string } & (
@@ -102,6 +104,34 @@ export type RuntimeInfo = {
 
 export type JiraIssueLink = { key: string; url: string };
 
+/** An open Jira issue loaded at run start. Its text is attacker-influenced data, never instructions. */
+export type JiraKnownIssue = { key: string; url: string; summary: string; status: string; details: string };
+
+export type JiraRetestOutcome = "reproduced" | "not_reproduced" | "unverified";
+
+/** What a run wrote back to Jira after it ended. */
+export type JiraRunSync = {
+  at: number;
+  filed: { bugId: number; key: string; url: string }[];
+  retested: { key: string; url: string; outcome: JiraRetestOutcome; bugIds: number[] }[];
+  /** New findings matched to a known issue at the end of the run, so not filed again. */
+  matched: { bugId: number; key: string }[];
+  /** Findings left unfiled because of the per-run cap. */
+  overCap: number[];
+  errors: string[];
+};
+
+/** Per-run Jira link chosen in the composer. */
+export type JiraRunConfig = {
+  retestKnown: boolean;
+  autoFile: boolean;
+  /** Only open issues with this label are retested; new issues get it too. */
+  label?: string;
+  knownIssues?: JiraKnownIssue[];
+  loadError?: string;
+  sync?: JiraRunSync;
+};
+
 export type FindingSummary = Bug & {
   runId: string;
   runPrompt: string;
@@ -151,6 +181,12 @@ export type Session = {
   account?: RunAccount;
   /** Model tokens used by this session's own calls (workers record theirs on their child session). */
   usage?: TokenUsage;
+  /** Jira retest and write-back settings and results for a top-level run. */
+  jira?: JiraRunConfig;
+  /** Response-only, never stored: tokens used by the run and all of its workers. Set by GET /api/sessions/[id] for top-level runs. */
+  runUsage?: TokenUsage;
+  /** Response-only, never stored: estimated US dollar cost of `runUsage`; absent when usage or prices are unknown. */
+  cost?: number;
 };
 
 export type SessionSummary = Pick<Session, "id" | "prompt" | "status" | "createdAt"> & {

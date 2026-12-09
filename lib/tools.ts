@@ -70,14 +70,15 @@ export const toolSchemas = (vision: boolean) => [
     },
     ["id", "status", "notes"],
   ),
-  tool("report_bug", "Record a bug you observed yourself. A focused recording is required: call begin_reproduction immediately before redoing only this bug's steps, then report while the failure is visible. Reports without a marker and a subsequent browser action are rejected. Report each distinct bug once.", {
+  tool("report_bug", "Record a bug you observed yourself. A focused recording is required: call begin_reproduction immediately before redoing only this bug's steps, then report while the failure is visible. Reports without a marker and a subsequent browser action, or spanning more than 20 actions or 150 seconds, are rejected; record_test discards an open marker. Report each distinct bug once.", {
     title: str("One sentence naming what is broken"),
     severity: { type: "string", enum: ["critical", "high", "medium", "low"] },
     description: str("What is wrong and why it matters to a user"),
     steps: { type: "array", items: { type: "string" }, description: "Exact reproduction steps from a fresh visit" },
     expected: str("What should have happened"),
     actual: str("What happened instead"),
-  }),
+    known_issue: str("Only when the run lists known Jira issues: the key of the known issue this defect is the same underlying problem as (for example KAN-3). Omit for a new defect."),
+  }, ["title", "severity", "description", "steps", "expected", "actual"]),
   tool("add_test", "Add a new test case to your assignment. Use ONLY when a message from the user during this run asks for a scenario your assigned cases do not cover. Then track it with record_test like any other case.", {
     title: str("Observable assertion with its expected outcome"),
   }),
@@ -172,6 +173,8 @@ export type ToolContext = {
   password?: string;
   /** Set once the user has sent guidance during the run; enables add_test and keeps the browser open after finish. */
   guidanceReceived?: boolean;
+  /** Keys of known Jira issues listed to this worker; report_bug known_issue must be one of them. */
+  knownIssueKeys?: string[];
   /** Set by finish when the user said more instructions will follow. */
   awaitUser?: boolean;
 };
@@ -272,7 +275,10 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       test.status = status;
       test.notes = notes;
       if (bugIds !== undefined) test.bugIds = bugIds;
-      return { text: `Test ${test.id} recorded as ${status}.` };
+      // Recording an outcome means the worker moved on; an open bug reproduction would otherwise
+      // keep running through unrelated testing and become a misleading clip.
+      const cancelled = b.cancelReproduction();
+      return { text: `Test ${test.id} recorded as ${status}.${cancelled ? " The open bug reproduction was discarded because you recorded a test outcome; call begin_reproduction again right before redoing a bug's steps." : ""}` };
     }
     case "add_test": {
       if (!ctx.guidanceReceived) throw new Error("add_test is only available after the user sends a message during this run asking for a new scenario.");
@@ -287,6 +293,11 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       return { text: `Added test ${test.id}. Record its outcome with record_test.` };
     }
     case "report_bug": {
+      // Validate before captureReplay so a bad key does not consume the reproduction.
+      const knownIssue = typeof a.known_issue === "string" && a.known_issue.trim() ? a.known_issue.trim().toUpperCase() : undefined;
+      if (knownIssue && !ctx.knownIssueKeys?.includes(knownIssue)) {
+        throw new Error(ctx.knownIssueKeys?.length ? `known_issue must be one of the listed Jira keys: ${ctx.knownIssueKeys.join(", ")}. Omit it for a new defect.` : "This run has no known Jira issues; omit known_issue.");
+      }
       const bug: Bug = {
         id: ctx.bugs.length + 1,
         title: String(a.title),
@@ -298,6 +309,7 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
         url: b.url(),
         screenshot: await b.screenshot(),
         replay: await b.captureReplay(),
+        ...(knownIssue && { jiraKey: knownIssue }),
       };
       ctx.bugs.push(bug);
       return { text: `Bug #${bug.id} recorded.`, bug, screenshot: bug.screenshot };

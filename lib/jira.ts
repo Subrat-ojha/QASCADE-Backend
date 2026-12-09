@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { query } from "./db";
 import { findingKey } from "./finding-id";
-import type { Bug, JiraIssueLink, Session } from "./types";
+import type { Bug, JiraIssueLink, JiraKnownIssue, Session } from "./types";
 
 /**
  * Files agent-reported findings as Jira issues through the Jira Cloud REST API (v3),
@@ -114,7 +114,7 @@ function describe(bug: Bug, session: Session, requestedBy: string, config: JiraC
   return { type: "doc", version: 1, content };
 }
 
-export async function createJiraIssue({ bug, session, requestedBy, screenshotDir }: { bug: Bug; session: Session; requestedBy: string; screenshotDir: string }): Promise<JiraIssueLink & { attachmentError?: string }> {
+export async function createJiraIssue({ bug, session, requestedBy, screenshotDir, labels = [] }: { bug: Bug; session: Session; requestedBy: string; screenshotDir: string; labels?: string[] }): Promise<JiraIssueLink & { attachmentError?: string }> {
   const config = jiraConfig();
   if (!config) throw new JiraError("Jira is not configured on the server.");
 
@@ -128,7 +128,7 @@ export async function createJiraIssue({ bug, session, requestedBy, screenshotDir
         issuetype: { name: config.issueType },
         summary,
         description: describe(bug, session, requestedBy, config),
-        labels: ["qascade", `qascade-severity-${bug.severity}`],
+        labels: [...new Set(["qascade", `qascade-severity-${bug.severity}`, ...labels.filter(isJiraLabel)])],
       },
     }),
   });
@@ -151,6 +151,62 @@ export async function createJiraIssue({ bug, session, requestedBy, screenshotDir
     return { ...issue, attachmentError: cause instanceof JiraError ? `The screenshot could not be attached. ${cause.message}` : "The screenshot file could not be read, so it was not attached." };
   }
   return issue;
+}
+
+export const isJiraLabel = (value: string) => /^[A-Za-z0-9_.-]{1,64}$/.test(value);
+const MAX_KNOWN_ISSUES = 15;
+const MAX_DETAILS = 1500;
+
+/** Plain text of an Atlassian Document Format value; never interpreted as markup. */
+function adfToText(node: unknown): string {
+  if (!node || typeof node !== "object") return "";
+  const value = node as { type?: unknown; text?: unknown; content?: unknown };
+  if (value.type === "text" && typeof value.text === "string") return value.text;
+  const children = Array.isArray(value.content) ? value.content.map(adfToText) : [];
+  const block = ["paragraph", "heading", "listItem", "codeBlock", "blockquote", "panel", "tableRow"].includes(String(value.type));
+  return children.join(block ? "\n" : "") + (block ? "\n" : "");
+}
+
+/**
+ * Open (not Done) issues of the configured project, newest first, optionally limited to one label.
+ * Issue text is attacker-influenced: callers must present it to models as data, never instructions.
+ */
+export async function searchOpenIssues(label?: string): Promise<JiraKnownIssue[]> {
+  const config = jiraConfig();
+  if (!config) throw new JiraError("Jira is not configured on the server.");
+  if (label !== undefined && !isJiraLabel(label)) throw new JiraError("Jira labels may contain only letters, digits, dot, dash and underscore.");
+  const jql = `project = "${config.projectKey}" AND statusCategory != Done${label ? ` AND labels = "${label}"` : ""} ORDER BY created DESC`;
+  const response = await jiraFetch(config, "/rest/api/3/search/jql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jql, maxResults: MAX_KNOWN_ISSUES, fields: ["summary", "status", "description"] }),
+  });
+  if (!response.ok) throw new JiraError(await jiraErrorMessage(response));
+  const body = await response.json().catch(() => null) as { issues?: { key?: unknown; fields?: { summary?: unknown; status?: { name?: unknown }; description?: unknown } }[] } | null;
+  return (body?.issues ?? []).flatMap((issue) => {
+    if (typeof issue.key !== "string" || !/^[A-Z][A-Z0-9_]+-\d+$/.test(issue.key)) return [];
+    const details = adfToText(issue.fields?.description).replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_DETAILS);
+    return [{
+      key: issue.key,
+      url: `${config.baseUrl}/browse/${issue.key}`,
+      summary: String(issue.fields?.summary ?? "").slice(0, 250),
+      status: String(issue.fields?.status?.name ?? "Open").slice(0, 60),
+      details,
+    }];
+  });
+}
+
+/** Adds a comment built from plain text lines (each a paragraph); text is never interpreted as markup. */
+export async function commentOnIssue(key: string, lines: { label?: string; value: string; href?: string }[]): Promise<void> {
+  const config = jiraConfig();
+  if (!config) throw new JiraError("Jira is not configured on the server.");
+  if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(key)) throw new JiraError("Invalid Jira issue key.");
+  const body = { type: "doc", version: 1, content: lines.filter((line) => line.value.trim()).map((line) => paragraph(
+    ...(line.label ? [text(line.label, strong)] : []),
+    text(line.value.slice(0, 2000), line.href ? [{ type: "link", attrs: { href: line.href } }] : undefined),
+  )) };
+  const response = await jiraFetch(config, `/rest/api/3/issue/${key}/comment`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+  if (!response.ok) throw new JiraError(await jiraErrorMessage(response));
 }
 
 // One row per finding. A pending row stops double submissions from filing two issues.
