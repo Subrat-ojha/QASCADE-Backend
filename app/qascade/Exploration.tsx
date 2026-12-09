@@ -3,15 +3,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowUp, ArrowUpRight, ChevronDown, Globe, KeyRound, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ArrowUpRight, ChevronDown, Globe, KeyRound, ListChecks, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
-import { createRun, useSession, useWorkspace } from "./data";
+import { createRun, useSession, useWorkspace, type JiraRunRequest } from "./data";
 import { relativeTime, runHref, runTitle } from "./format";
 import { AiIcon } from "./components/ui/AiIcon";
 import { Badge, StatusBadge } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +24,8 @@ import { targetUrls } from "@/lib/targets";
 
 type AccountFields = { username: string; password: string; loginUrl: string; notes: string };
 const emptyAccount: AccountFields = { username: "", password: "", loginUrl: "", notes: "" };
+const noJira: JiraRunRequest = { retestKnown: false, autoFile: false, label: "" };
+const JIRA_PREFERENCE = "qascade:jira-run";
 
 const prompts = [
   { title: "Explore the main user flows", prompt: "Explore the main user-facing flows. Check navigation, forms, and clear success or error feedback. Do not submit purchases or perform destructive actions." },
@@ -46,6 +49,19 @@ export default function Exploration() {
   const [files, setFiles] = useState<File[]>([]);
   const [accountOpen, setAccountOpen] = useState(false);
   const [account, setAccount] = useState<AccountFields>(emptyAccount);
+  const [jiraOpen, setJiraOpen] = useState(false);
+  const [jira, setJira] = useState<JiraRunRequest>(noJira);
+  // The Jira link is remembered between runs: it decides whether a run writes to the team's tracker.
+  useEffect(() => {
+    try { const saved = JSON.parse(localStorage.getItem(JIRA_PREFERENCE) ?? "null"); if (saved && typeof saved === "object") setJira({ ...noJira, ...saved }); } catch { /* Ignore a malformed preference. */ }
+  }, []);
+  function updateJira(next: JiraRunRequest) {
+    setJira(next);
+    setStartError(null);
+    try { localStorage.setItem(JIRA_PREFERENCE, JSON.stringify(next)); } catch { /* Storage may be unavailable. */ }
+  }
+  const jiraProject = runtime?.jira.configured ? runtime.jira.projectKey : undefined;
+  const jiraOn = Boolean(jiraProject && (jira.retestKnown || jira.autoFile));
   const copied = useRef<string | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const fixtureInput = useRef<HTMLInputElement>(null);
@@ -118,6 +134,12 @@ export default function Exploration() {
       setStartError("The login page must be a full URL starting with https://.");
       return;
     }
+    const jiraLabel = jira.label?.trim() ?? "";
+    if (jiraOn && jiraLabel && !/^[A-Za-z0-9_.-]{1,64}$/.test(jiraLabel)) {
+      setJiraOpen(true);
+      setStartError("Jira labels may contain only letters, digits, dot, dash and underscore (no spaces).");
+      return;
+    }
     setStarting(true);
     setAskForTarget(false);
     setStartError(null);
@@ -127,7 +149,8 @@ export default function Exploration() {
       const credentials = accountUsed
         ? { username: account.username.trim(), password: account.password, ...(account.loginUrl.trim() && { loginUrl: account.loginUrl.trim() }), ...(account.notes.trim() && { notes: account.notes.trim() }) }
         : undefined;
-      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials);
+      const jiraRequest = jiraOn ? { retestKnown: jira.retestKnown, autoFile: jira.autoFile, ...(jiraLabel && { label: jiraLabel }) } : undefined;
+      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest);
       void refresh();
       router.push(runHref(run.id));
     } catch (cause) {
@@ -231,11 +254,32 @@ export default function Exploration() {
                   <Button type="button" variant="ghost" size="sm" aria-expanded={accountOpen} aria-controls="test-account" onClick={() => setAccountOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", accountOpen && "bg-accent text-foreground")}>
                     <KeyRound />Test account{hasAccount && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="added" />}<ChevronDown className={cn("transition-transform", accountOpen && "rotate-180")} />
                   </Button>
+                  {jiraProject && (
+                    <Button type="button" variant="ghost" size="sm" aria-expanded={jiraOpen} aria-controls="jira-run" onClick={() => setJiraOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", jiraOpen && "bg-accent text-foreground")}>
+                      <ListChecks />Jira{jiraOn && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="on" />}<ChevronDown className={cn("transition-transform", jiraOpen && "rotate-180")} />
+                    </Button>
+                  )}
                   <span className="flex-1" />
                   {selectedTarget && <Badge tone="blue" className="hidden max-w-[200px] sm:inline-flex"><Globe className="size-3" /><span className="truncate">{new URL(selectedTarget).host}</span></Badge>}
                   <span className="hidden text-xs text-muted-foreground lg:inline">Ctrl ↵ to send</span>
                   <Button type="submit" size="icon" aria-label="Send testing request" disabled={!ready} className="rounded-xl">{starting ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
                 </div>
+                {jiraProject && (
+                  <Collapsible open={jiraOpen} onOpenChange={setJiraOpen}>
+                    <CollapsibleContent>
+                      <fieldset id="jira-run" disabled={starting} className="space-y-3 border-t px-4 py-4">
+                        <legend className="sr-only">Jira</legend>
+                        <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+                          <ListChecks className="mt-px size-4 shrink-0 text-primary" />
+                          <p>Link this run to Jira project <strong className="text-foreground">{jiraProject}</strong>. A dedicated agent retests the open issues, other agents test for new bugs, and when the run ends QASCADE comments the retest result on each known issue and files the new findings. Findings that match a known issue are not filed again.</p>
+                        </div>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Retest open {jiraProject} issues<span className="block text-xs text-muted-foreground">Up to 15 newest issues that are not Done.</span></span></label>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jira.autoFile} onCheckedChange={(checked) => updateJira({ ...jira, autoFile: checked === true })} /><span>File new findings to Jira when the run ends<span className="block text-xs text-muted-foreground">At most 15 per run, each with steps, expected and actual result, severity and screenshot.</span></span></label>
+                        <div className="grid gap-1.5 sm:max-w-xs"><Label htmlFor="jira-label">Label <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="jira-label" placeholder="e.g. brightleaf" maxLength={64} spellCheck={false} value={jira.label ?? ""} onChange={(event) => updateJira({ ...jira, label: event.target.value })} /><span className="text-xs text-muted-foreground">Only issues with this label are retested, and new issues get it, so the next run retests them too.</span></div>
+                      </fieldset>
+                    </CollapsibleContent>
+                  </Collapsible>
+                )}
                 <Collapsible open={accountOpen} onOpenChange={setAccountOpen}>
                   <CollapsibleContent>
                     <fieldset id="test-account" disabled={starting} className="space-y-3 border-t px-4 py-4">

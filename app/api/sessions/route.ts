@@ -27,6 +27,7 @@ export async function POST(request: Request) {
   let prompt: unknown;
   let suppliedOptions: unknown;
   let suppliedCredentials: unknown;
+  let suppliedJira: unknown;
   const fixtures: FixtureUpload[] = [];
 
   if (contentType.includes("multipart/form-data")) {
@@ -43,6 +44,11 @@ export async function POST(request: Request) {
     if (typeof rawCredentials === "string" && rawCredentials.trim()) {
       try { suppliedCredentials = JSON.parse(rawCredentials); }
       catch { return fail("Test account details must be valid JSON."); }
+    }
+    const rawJira = form.get("jira");
+    if (typeof rawJira === "string" && rawJira.trim()) {
+      try { suppliedJira = JSON.parse(rawJira); }
+      catch { return fail("Jira options must be valid JSON."); }
     }
     for (const [key, value] of form.entries()) {
       if (key !== "fixtures" || !(value instanceof File)) continue;
@@ -61,10 +67,11 @@ export async function POST(request: Request) {
     prompt = record.prompt;
     suppliedOptions = record.options;
     suppliedCredentials = record.credentials;
+    suppliedJira = record.jira;
   }
 
   try {
-    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, fixtures });
+    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, jira: suppliedJira, fixtures });
     return Response.json({ id: session.id });
   } catch (error) {
     if (error instanceof RunRequestError) return fail(error.message, error.status);

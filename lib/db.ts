@@ -18,6 +18,14 @@ export function getPool(): pg.Pool {
     pool.on("error", (error) => {
       console.error("Unexpected idle PostgreSQL client error:", error.message);
     });
+    // The pool listens only while a client is idle; a reset that lands while a client
+    // is being removed or used would still be unhandled. Every client keeps its own listener;
+    // the pool still discards the broken client and an active query still rejects.
+    pool.on("connect", (client) => {
+      client.on("error", (error) => {
+        console.error("PostgreSQL client error:", error.message);
+      });
+    });
     g.__qaPool = pool;
   }
   return g.__qaPool;

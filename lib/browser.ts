@@ -14,6 +14,9 @@ const VIEWPORT = { width: 1280, height: 800 };
 
 const ABORT_RECORDING_GRACE_MS = 1000;
 const REPLAY_POSTROLL_MS = 1200;
+// A reproduction redoes one bug's minimal steps. Longer windows are general testing, not focused evidence.
+const MAX_REPRODUCTION_MS = 150_000;
+const MAX_REPRODUCTION_ACTIONS = 20;
 const VIDEO_FPS = 25;
 
 const consoleLevel = (type: string): ConsoleLevel => {
@@ -286,6 +289,19 @@ export class Browser {
     if (this.reproductionStart !== undefined) this.reproductionActions++;
   }
 
+  /**
+   * Discards an open reproduction marker, e.g. when the worker records a test outcome and so
+   * has moved on. A later report must start a fresh reproduction instead of inheriting footage
+   * of unrelated testing. Returns whether a marker was open.
+   */
+  cancelReproduction(): boolean {
+    const open = this.reproductionStart !== undefined;
+    this.reproductionStart = undefined;
+    this.reproductionActions = 0;
+    this.reproductionFirstActionAt = undefined;
+    return open;
+  }
+
   /** Called after the bug screenshot; hold the observed failure on screen before ending. */
   async captureReplay(): Promise<Replay> {
     const markedStart = this.reproductionStart;
@@ -293,9 +309,12 @@ export class Browser {
       throw new Error("A focused reproduction is required: call begin_reproduction, redo this bug's browser steps, then report_bug. A full-session or context recording cannot be attached as bug evidence.");
     }
     const start = this.reproductionFirstActionAt ?? markedStart;
-    this.reproductionStart = undefined;
-    this.reproductionActions = 0;
-    this.reproductionFirstActionAt = undefined;
+    const actions = this.reproductionActions;
+    const elapsed = Date.now() - start;
+    this.cancelReproduction();
+    if (actions > MAX_REPRODUCTION_ACTIONS || elapsed > MAX_REPRODUCTION_MS) {
+      throw new Error(`This reproduction is not focused: it spans ${actions} browser actions over ${Math.round(elapsed / 1000)} s, so its clip would mostly show unrelated testing. Call begin_reproduction again, redo only this bug's minimal steps (at most ${MAX_REPRODUCTION_ACTIONS} actions), then call report_bug while the failure is visible.`);
+    }
     const replay: Replay = { kind: "reproduction", segments: [] };
     const postroll = Promise.withResolvers<void>();
     const timer = setTimeout(postroll.resolve, REPLAY_POSTROLL_MS);

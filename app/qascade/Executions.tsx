@@ -7,7 +7,7 @@ import { Camera, ChevronRight, Download, Film, PlayCircle, Plus, RotateCcw, Sear
 import { cn } from "cn";
 import type { Session, SessionStatus } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
-import { artifactUrl, countCases, findingKey, formatDate, formatDuration, relativeTime, runHref, runTitle, targetLabel } from "./format";
+import { artifactUrl, countCases, findingKey, formatCost, formatDate, formatDuration, formatTokens, relativeTime, runCostParts, runHref, runTitle, targetLabel } from "./format";
 import RunMedia from "./RunMedia";
 import { StatusBadge } from "./components/ui/Badge";
 import { EmptyState, KeyValue, PageHeader } from "./components/ui/Primitives";
@@ -89,7 +89,7 @@ export default function Executions() {
       </div>
       {workspace.error ? <div className="p-4"><ErrorState message={workspace.error} onRetry={workspace.refresh} /></div> : workspace.loading && !workspace.sessions.length ? <div className="space-y-2 p-4">{[0, 1, 2, 3, 4].map((key) => <Skeleton key={key} className="h-12 w-full" />)}</div> : <>
         <Table>
-          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-4">Run</TableHead><TableHead>Status</TableHead><TableHead>Case outcomes</TableHead><TableHead className="text-right">Agents</TableHead><TableHead className="text-right">Findings</TableHead><TableHead>Started</TableHead><TableHead className="w-10 pr-4" /></TableRow></TableHeader>
+          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40"><TableHead className="pl-4">Run</TableHead><TableHead>Status</TableHead><TableHead>Case outcomes</TableHead><TableHead className="text-right">Agents</TableHead><TableHead className="text-right">Findings</TableHead><TableHead className="text-right">Cost</TableHead><TableHead>Started</TableHead><TableHead className="w-10 pr-4" /></TableRow></TableHeader>
           <TableBody>
             {rows.map((session) => (
               <TableRow key={session.id} className="cursor-pointer" onClick={() => open(session.id)}>
@@ -108,6 +108,7 @@ export default function Executions() {
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{session.workerCount}<span className="block text-xs text-muted-foreground">{session.activeWorkers} active</span></TableCell>
                 <TableCell className="text-right tabular-nums">{session.bugs}</TableCell>
+                <TableCell className="text-right tabular-nums">{session.status === "running" ? <span className="text-muted-foreground">Running</span> : session.cost !== undefined ? formatCost(session.cost) : session.usage ? <span className="text-xs text-muted-foreground">{formatTokens(session.usage.input + session.usage.output)} tokens</span> : <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell className="text-muted-foreground">{relativeTime(session.createdAt)}</TableCell>
                 <TableCell className="pr-4"><ChevronRight className="size-4 text-muted-foreground" /></TableCell>
               </TableRow>
@@ -161,6 +162,7 @@ function ExecutionDrawer({ id, tab, setTab, onClose }: { id: string | null; tab:
             <KeyValue label="Activity span">{formatDuration((lastEventAt - session.createdAt) / 1000)}</KeyValue>
             <KeyValue label="Blocked / open">{counts ? `${counts.blocked} / ${counts.pending + counts.running}` : "Unknown"}</KeyValue>
             <KeyValue label="Not applicable">{counts?.not_applicable ?? "Unknown"}</KeyValue>
+            {!session.parentId && <RunCostValues session={session} />}
           </dl>
           <Section title="Testing brief"><p className="rounded-lg border bg-card p-3 text-sm break-words whitespace-pre-wrap text-muted-foreground">{session.prompt}</p></Section>
           {session.summary && <Section title="Summary"><p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">{session.summary}</p></Section>}
@@ -220,4 +222,15 @@ function ExecutionRecordings({ session }: { session: Session }) {
       : workers ? child.error ? <ErrorState message={child.error} onRetry={child.refresh} /> : child.session ? <RunMedia key={child.session.id} session={child.session} /> : <LoadingState label="Loading agent recording…" />
       : session.videos.length === 0 && <RunMedia session={session} />}
   </div>;
+}
+
+/** Estimated model cost of a top-level run, shown once it has ended. */
+function RunCostValues({ session }: { session: Session }) {
+  const { usage, cost, perAgent } = runCostParts(session);
+  if (session.status === "running") return <KeyValue label="Estimated cost">Shown when the run ends</KeyValue>;
+  return <>
+    <KeyValue label="Estimated cost">{!usage ? "No model usage recorded" : cost !== undefined ? formatCost(cost) : "Prices not set"}</KeyValue>
+    <KeyValue label="Tokens in / out">{usage ? `${formatTokens(usage.input)} / ${formatTokens(usage.output)}` : "Unknown"}</KeyValue>
+    <KeyValue label={perAgent !== undefined ? "Cost per agent" : "Model calls"}>{perAgent !== undefined ? formatCost(perAgent) : usage?.calls ?? "Unknown"}</KeyValue>
+  </>;
 }

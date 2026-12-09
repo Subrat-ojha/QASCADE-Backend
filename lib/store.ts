@@ -3,7 +3,7 @@ import path from "node:path";
 import { deleteRunCredentials } from "./credentials";
 import { query } from "./db";
 import { estimateCost, llmPricing } from "./pricing";
-import type { CaseCounts, FindingSummary, Session, SessionStatus, SessionSummary } from "./types";
+import type { CaseCounts, FindingSummary, Session, SessionStatus, SessionSummary, TokenUsage } from "./types";
 
 const DATA_ROOT = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(process.cwd(), "data");
 const SESSIONS_DIR = path.join(DATA_ROOT, "sessions");
@@ -177,6 +177,24 @@ export async function getOwnedSession(id: string, ownerId: string): Promise<Sess
   if (!/^[a-z0-9]+$/.test(id)) return null;
   const result = await query<SessionRow>(`select payload, status, owner_id from qa_sessions where id = $1 and owner_id = $2`, [id, ownerId]);
   return result.rows[0] ? hydrate(result.rows[0]) : null;
+}
+
+/** Tokens used by an owned run and all of its workers, or undefined for runs from before usage tracking. */
+export async function getRunUsage(id: string, ownerId: string): Promise<TokenUsage | undefined> {
+  if (!/^[a-z0-9]+$/.test(id)) return undefined;
+  const result = await query<{ tokens_in: string | number; tokens_out: string | number; llm_calls: string | number }>(
+    `select s.tokens_in + coalesce(sum(c.tokens_in), 0) as tokens_in,
+            s.tokens_out + coalesce(sum(c.tokens_out), 0) as tokens_out,
+            s.llm_calls + coalesce(sum(c.llm_calls), 0) as llm_calls
+       from qa_sessions s
+       left join qa_sessions c on c.parent_id = s.id
+      where s.id = $1 and s.owner_id = $2
+      group by s.id`,
+    [id, ownerId],
+  );
+  const row = result.rows[0];
+  const calls = Number(row?.llm_calls) || 0;
+  return row && calls ? { input: Number(row.tokens_in) || 0, output: Number(row.tokens_out) || 0, calls } : undefined;
 }
 
 export async function listSessions(ownerId: string): Promise<SessionSummary[]> {

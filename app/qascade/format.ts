@@ -66,10 +66,18 @@ export function countCases(session: Session): CaseCounts | undefined {
   return counts;
 }
 
-/** US dollars for a cost estimate: two decimals, or "<$0.01" for tiny non-zero amounts. */
+/** US dollars for a cost estimate: two decimals, four below one cent (runs on small models often cost fractions of a cent), "<$0.0001" below that. */
 export function formatCost(value: number) {
-  if (value > 0 && value < 0.01) return "<$0.01";
-  return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (value > 0 && value < 0.0001) return "<$0.0001";
+  const digits = value > 0 && value < 0.01 ? 4 : 2;
+  return `$${value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+/** Response-only run usage and cost shown once a run ends. */
+export function runCostParts(session: Pick<Session, "runUsage" | "cost" | "workers">) {
+  const usage = session.runUsage;
+  const agents = session.workers?.length ?? 0;
+  return { usage, cost: session.cost, perAgent: session.cost !== undefined && agents > 1 ? session.cost / agents : undefined };
 }
 
 /** Compact token count, e.g. 950, 12.4K, 4.1M. */

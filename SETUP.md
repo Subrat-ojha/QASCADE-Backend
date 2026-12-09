@@ -363,6 +363,12 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 
 **Jira.** With the four `JIRA_*` values set, each finding's detail page shows **Create Jira issue**. It files the title, description, steps, expected/actual result and provenance, attaches the saved screenshot, and labels the issue `qascade` and `qascade-severity-<level>`. A finding can be filed once; afterwards the button links to the issue. All issues are created by the configured account. Run `npm run db:migrate` after upgrading so the `qa_jira_issues` table exists.
 
+**Jira-linked runs.** When Jira is configured, the New test run composer shows a **Jira** panel:
+
+- **Retest open issues** loads up to 15 open issues from the project, optionally only those with a label. A dedicated worker retests each one, and when the run ends QASCADE comments the outcome on every issue (reproduced, not reproduced, or unverified), with links to the evidence.
+- **File new findings** creates an issue for each finding that doesn't match a known issue, adding the label you chose. At most 15 are filed per run.
+- The results appear on the run page once the run ends. Nothing is closed or transitioned in Jira. A person decides that from the comments.
+
 Planner team size is **task-derived**, not user-selected. `MAX_WORKERS_PER_USER` and `QA_MAX_WORKERS` are ceilings, not fixed counts.
 
 The two worker containers are **concurrent run slots**. A single run can still plan multiple workers internally.
