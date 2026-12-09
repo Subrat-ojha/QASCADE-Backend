@@ -6,6 +6,14 @@ Private-beta, multi-user browser QA. A user signs in, submits a target URL and a
 
 The web app and the browser worker are separate services. Postgres is durable state; the worker claims runs from a queue.
 
+## Documentation
+
+- [Product overview](docs/PRODUCT.md) — the problem, who it is for, capabilities and scope.
+- [Competitive positioning](docs/COMPETITORS.md) — category-level comparison and honest trade-offs.
+- [How it works](docs/HOW-IT-WORKS.md) — the full run lifecycle and a UI reading guide.
+- [Architecture](docs/ARCHITECTURE.md) — frontend, backend, data model, security and deployment.
+- [Project guide](PROJECT_GUIDE.md) — long-form codebase study guide.
+
 ## Stack
 
 - Next.js 16 App Router, React 19, TypeScript, Tailwind CSS

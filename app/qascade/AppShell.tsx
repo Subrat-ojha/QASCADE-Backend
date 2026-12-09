@@ -33,7 +33,7 @@ type Page = { href: string; label: string; icon: LucideIcon; hint: string };
 
 const WORKSPACE: Page[] = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard, hint: "Activity across your runs" },
-  { href: "/exploration", label: "New test run", icon: Plus, hint: "Describe what to test" },
+  { href: "/exploration", label: "QASCADE AI", icon: Plus, hint: "Describe what to test" },
   { href: "/exploration/live", label: "Live run", icon: Radio, hint: "Watch agents work" },
   { href: "/bugs", label: "Findings", icon: Bug, hint: "Agent-reported bugs" },
   { href: "/change-impact", label: "Change Impact", icon: GitCompareArrows, hint: "Analyze pull requests and verify affected journeys" },
