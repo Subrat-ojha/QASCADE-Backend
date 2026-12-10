@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, FolderOpen, Monitor, Moon, Palette, RefreshCw, Server, Sun } from "lucide-react";
+import { Check, FolderOpen, Monitor, Moon, Palette, Plug, RefreshCw, Server, Sun } from "lucide-react";
 import { cn } from "cn";
 import { useAppearance } from "./appearance";
 import { useWorkspace } from "./data";
@@ -11,9 +11,11 @@ import { ErrorState } from "./components/ui/Feedback";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import Integrations from "./Integrations";
 
 const sections = [
   { key: "appearance", label: "Appearance", icon: Palette },
+  { key: "integrations", label: "Integrations", icon: Plug },
   { key: "runtime", label: "Testing runtime", icon: Server },
   { key: "fixtures", label: "Test fixtures", icon: FolderOpen },
 ] as const;
@@ -43,7 +45,7 @@ export default function Settings() {
   const section = sections.some((item) => item.key === params.get("tab")) ? params.get("tab") : "appearance";
   return (
     <>
-      <PageHeader title="Settings" description="Browser preferences and facts about the connected testing runtime." />
+      <PageHeader title="Settings" description="Personal preferences, integrations and the connected testing runtime." />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_1fr]">
         <nav aria-label="Settings sections" className="flex gap-1 self-start overflow-x-auto lg:sticky lg:top-0 lg:flex-col">
           {sections.map((item) => (
@@ -53,6 +55,7 @@ export default function Settings() {
           ))}
         </nav>
         <div className="min-w-0 max-w-3xl space-y-4">
+          {section === "integrations" && <Integrations />}
           {section === "appearance" && <>
             <Card>
               <CardHeader><CardTitle>Theme</CardTitle><CardDescription>Applies immediately and is stored in this browser.</CardDescription></CardHeader>
@@ -83,7 +86,7 @@ export default function Settings() {
               </CardContent>
             </Card>
           </>}
-          {section !== "appearance" && runtimeError && <ErrorState message={runtimeError} onRetry={() => void refresh()} />}
+          {(section === "runtime" || section === "fixtures") && runtimeError && <ErrorState message={runtimeError} onRetry={() => void refresh()} />}
           {section === "runtime" && !runtime && !runtimeError && <Skeleton className="h-56 rounded-xl" />}
           {section === "runtime" && runtime && (
             <Card>

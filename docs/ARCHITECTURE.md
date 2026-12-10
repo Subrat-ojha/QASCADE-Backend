@@ -110,10 +110,11 @@ AuthProvider
 
 Shell behavior:
 
-- Sidebar sections: Workspace (Overview, New test run), AI use cases (four planned
-  placeholders), Testing workflow (Regression Suite placeholder), Preferences (Settings).
-- There is no direct sidebar link to Bugs, Executions or Scenarios; they are reached from
-  overview cards, search, or links.
+- Sidebar sections: Workspace (Overview, QASCADE AI, Live run, Findings, Change Impact,
+  Scenario Discovery, Regression Suite), Records (Executions, Test cases, Settings) and
+  Coming soon (Defect Prevention, Failure Investigation).
+- Change Impact, Scenario Discovery and Regression Suite are implemented workflows; the two
+  “Coming soon” entries remain disabled placeholders.
 - Sidebar collapses at ≤1100 px; the composer page hides it; the live workspace is full-bleed.
 - The top bar shows backend health based on the session/runtime poll errors.
 - The help modal contains honest caveats: findings are not independently verified, overlapping
@@ -894,8 +895,10 @@ The healthcheck only proves the web process responds; it does not test Postgres 
 10. Artifact routes serve only `.jpg`, `.md`, `.webm`; both extension and basename checks are
     deliberate boundaries.
 11. No billing, org/team model, SSO, RBAC or audit log.
-12. The sidebar’s AI use cases and Regression Suite are placeholders.
-13. Settings copy still says “local, single-user backend,” which is stale.
+12. Defect Prevention and Failure Investigation remain planned placeholders; Change Impact,
+    Scenario Discovery and Regression Suite are implemented.
+13. Suite execution evidence links back to worker sessions; there is no organisation-wide audit
+    export or cross-suite release dashboard.
 14. Issue clips are generated on demand; a finding can exist before its clip does.
 15. Legacy findings without focused reproduction boundaries show no clip, ever.
 16. PDFs require text layers; image-only scans are unsupported.

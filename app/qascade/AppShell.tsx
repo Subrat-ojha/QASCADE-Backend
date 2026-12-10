@@ -43,7 +43,7 @@ const WORKSPACE: Page[] = [
 const MORE: Page[] = [
   { href: "/executions", label: "Executions", icon: PlayCircle, hint: "Run history and logs" },
   { href: "/scenarios", label: "Test cases", icon: ListChecks, hint: "Recorded test cases" },
-  { href: "/settings", label: "Settings", icon: Settings, hint: "Appearance and runtime" },
+  { href: "/settings", label: "Settings", icon: Settings, hint: "Appearance, integrations and runtime" },
 ];
 const PLANNED: { label: string; icon: LucideIcon }[] = [
   { label: "Defect Prevention", icon: ShieldCheck },

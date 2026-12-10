@@ -14,9 +14,10 @@ import { runScenarioDiscovery } from "./scenario-runner";
 import { discoveryRedactor } from "./scenario-policy";
 import { enqueueRun, endRun, getSession, registerRun, saveSession, sessionDir, setFrame } from "./store";
 import { describeCall, PAGE_TOOLS, runTool, toolSchemas, type ToolContext } from "./tools";
-import { jiraStatus, searchOpenIssues } from "./jira";
+import { searchOpenIssues } from "./jira";
 import { jiraRetestWorker, knownIssuesBlock, syncRunToJira } from "./jira-sync";
 import type { Bug, JiraKnownIssue, JiraRunConfig, RunCredentials, RunOptions, RuntimeInfo, Session, SessionEvent, TestCase, WorkerSummary } from "./types";
+import { captureSlackConnectionSnapshot } from "./slack";
 
 const bounded = (value: number, fallback: number, max: number) =>
   Number.isFinite(value) && value >= 1 ? Math.min(max, Math.floor(value)) : fallback;
@@ -101,10 +102,12 @@ Messages from the user during the run
 Today is ${new Date().toDateString()}.`;
 
 export async function startSession(prompt: string, ownerId: string, options: RunOptions = {}, fixtures: FixtureUpload[] = [], credentials: RunCredentials | null = null, executionPlan?: Session["executionPlan"], suiteRun?: Session["suiteRun"], scenarioDiscoveryId?: string, jira?: JiraRunConfig) {
+  const slackConnection = await captureSlackConnectionSnapshot(ownerId);
   const session: Session = {
     id: newId(), prompt, ownerId, runOptions: options, status: "running", createdAt: Date.now(), events: [], bugs: [], videos: [],
     workers: [], ...(credentials && { account: describeAccount(credentials) }), ...(executionPlan && { executionPlan }), ...(suiteRun && { suiteRun }), ...(scenarioDiscoveryId && { scenarioDiscoveryId }),
     ...(jira && { jira }),
+    ...slackConnection,
   };
   if (fixtures.length) {
     if (fixtures.length > MAX_FIXTURES) throw new Error(`At most ${MAX_FIXTURES} fixtures can be attached to a run.`);
@@ -220,7 +223,7 @@ async function orchestrate(parent: Session, signal: AbortSignal, maxSteps: numbe
     if (jira && (jira.retestKnown || jira.autoFile)) {
       const scope = jira.label ? ` labelled "${jira.label}"` : "";
       try {
-        knownIssues = jira.knownIssues = await searchOpenIssues(jira.label);
+        knownIssues = jira.knownIssues = await searchOpenIssues(parent, jira.label);
         await emit({ type: "message", workerName: "Jira", text: knownIssues.length
           ? `Loaded ${knownIssues.length} open Jira ${knownIssues.length === 1 ? "issue" : "issues"}${scope}: ${knownIssues.map((issue) => issue.key).join(", ")}.${jira.retestKnown ? " A dedicated agent will retest them." : ""}`
           : `No open Jira issues${scope} were found${jira.retestKnown ? ", so there is nothing to retest" : ""}.` });
@@ -306,7 +309,7 @@ async function orchestrate(parent: Session, signal: AbortSignal, maxSteps: numbe
     }
     const counts = testCounts(workers.flatMap((worker) => worker.testCases));
     let jiraLine = "";
-    if (parent.jira && workers.length && jiraStatus().configured) {
+    if (parent.jira && workers.length) {
       await emit({ type: "message", workerName: "Jira", text: "Writing results back to Jira…" }).catch(() => {});
       const sync = parent.jira.sync = await syncRunToJira(parent);
       const count = (outcome: string) => sync.retested.filter((item) => item.outcome === outcome).length;

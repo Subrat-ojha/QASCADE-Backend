@@ -1050,9 +1050,12 @@ Naming nuance:
 | `/exploration/live?session=<id>` | Live workspace: worker selector, browser preview, logs, findings |
 | `/executions` | Full run table + detail drawer |
 | `/scenarios` | Recorded test-case ledger grouped by worker |
+| `/change-impact` | GitHub PR analysis, reviewed checks and base/head comparison |
+| `/scenario-discovery` | Bounded exploration and reviewed candidate promotion |
+| `/regression-suites` | Versioned suites, execution evidence, schedules and CI tokens |
 | `/bugs` | All agent-reported findings with filters |
 | `/bugs/<parentSessionId>/<bugId>` | Finding detail + screenshot/replay |
-| `/settings` | Appearance, runtime info, fixtures explanation |
+| `/settings` | Appearance, personal integrations and runtime information |
 | `/auth/*` | Sign in/up/reset |
 
 ### App shell
@@ -1060,11 +1063,10 @@ Naming nuance:
 File: `app/qascade/AppShell.tsx`
 
 - Sidebar sections:
-  - Workspace: Overview, New test run
-  - AI use cases: Change Impact, Defect Prevention, Scenario Discovery, Failure Investigation — **all planned placeholders, no links**
-  - Testing workflow: Regression Suite — **planned placeholder**
-  - Preferences: Settings
-- There is no direct sidebar link to Bugs, Executions or Scenarios. Those are reached via overview cards, search, or links from findings.
+  - Workspace: Overview, QASCADE AI, Live run, Findings, Change Impact, Scenario Discovery, Regression Suite
+  - Records: Executions, Test cases, Settings
+  - Coming soon: Defect Prevention and Failure Investigation — disabled placeholders
+- Change Impact, Scenario Discovery and Regression Suite are implemented and linked.
 - Sidebar collapses at ≤1100px.
 - The composer page hides the sidebar entirely.
 - Live workspace is full-bleed.
@@ -1329,9 +1331,9 @@ File: `lib/llm.ts`
 
 16. **`/api/runtime` is unauthenticated.** It returns no secrets and is used by the Docker healthcheck.
 
-17. **The sidebar’s AI use cases and Regression Suite are placeholders.** They are not implemented screens.
+17. **Defect Prevention and Failure Investigation are placeholders.** Change Impact, Scenario Discovery and Regression Suite are implemented workflows.
 
-18. **Settings still says “local, single-user backend.”** That copy is stale; the app is now multi-user with Neon Auth.
+18. **Regression Suite definitions are separate from execution evidence.** Editing creates a revision; old executions keep their frozen cases, fixtures and target. There is no deterministic replay or automatic assertion healing.
 
 19. **There are no WebSockets.** Everything is polling. Live “video” is actually a sequence of JPEG frames.
 

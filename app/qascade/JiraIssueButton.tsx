@@ -50,7 +50,7 @@ export function JiraIssueButton({ sessionId, bugId }: { sessionId: string; bugId
     return (
       <Tooltip>
         <TooltipTrigger asChild><span tabIndex={0}><Button variant="outline" disabled><Ticket />Create Jira issue</Button></span></TooltipTrigger>
-        <TooltipContent>Jira is not configured on this server. The operator can set the JIRA_* variables.</TooltipContent>
+        <TooltipContent>Connect your Jira account in Settings → Integrations, or reconnect the connection linked to this run.</TooltipContent>
       </Tooltip>
     );
   }

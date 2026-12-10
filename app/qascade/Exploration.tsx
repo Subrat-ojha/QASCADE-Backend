@@ -25,7 +25,6 @@ import { targetUrls } from "@/lib/targets";
 type AccountFields = { username: string; password: string; loginUrl: string; notes: string };
 const emptyAccount: AccountFields = { username: "", password: "", loginUrl: "", notes: "" };
 const noJira: JiraRunRequest = { retestKnown: false, autoFile: false, label: "" };
-const JIRA_PREFERENCE = "qascade:jira-run";
 
 const prompts = [
   { title: "Explore the main user flows", prompt: "Explore the main user-facing flows. Check navigation, forms, and clear success or error feedback. Do not submit purchases or perform destructive actions." },
@@ -51,17 +50,13 @@ export default function Exploration() {
   const [account, setAccount] = useState<AccountFields>(emptyAccount);
   const [jiraOpen, setJiraOpen] = useState(false);
   const [jira, setJira] = useState<JiraRunRequest>(noJira);
-  // The Jira link is remembered between runs: it decides whether a run writes to the team's tracker.
-  useEffect(() => {
-    try { const saved = JSON.parse(localStorage.getItem(JIRA_PREFERENCE) ?? "null"); if (saved && typeof saved === "object") setJira({ ...noJira, ...saved }); } catch { /* Ignore a malformed preference. */ }
-  }, []);
+  const [jiraEnabled, setJiraEnabled] = useState(false);
   function updateJira(next: JiraRunRequest) {
     setJira(next);
     setStartError(null);
-    try { localStorage.setItem(JIRA_PREFERENCE, JSON.stringify(next)); } catch { /* Storage may be unavailable. */ }
   }
   const jiraProject = runtime?.jira.configured ? runtime.jira.projectKey : undefined;
-  const jiraOn = Boolean(jiraProject && (jira.retestKnown || jira.autoFile));
+  const jiraOn = Boolean(jiraEnabled && jiraProject && (jira.retestKnown || jira.autoFile));
   const copied = useRef<string | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const fixtureInput = useRef<HTMLInputElement>(null);
@@ -87,6 +82,8 @@ export default function Exploration() {
     setFiles([]);
     setAccount(emptyAccount);
     setAccountOpen(false);
+    setJiraEnabled(false);
+    setJira(noJira);
     router.replace("/exploration");
   }
 
@@ -271,10 +268,11 @@ export default function Exploration() {
                         <legend className="sr-only">Jira</legend>
                         <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
                           <ListChecks className="mt-px size-4 shrink-0 text-primary" />
-                          <p>Link this run to Jira project <strong className="text-foreground">{jiraProject}</strong>. A dedicated agent retests the open issues, other agents test for new bugs, and when the run ends QASCADE comments the retest result on each known issue and files the new findings. Findings that match a known issue are not filed again.</p>
+                          <p>Optionally link this run to your Jira project <strong className="text-foreground">{jiraProject}</strong>. Choose whether to retest open issues, file new findings, or both. Settings defaults apply only after you enable Jira here.</p>
                         </div>
-                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Retest open {jiraProject} issues<span className="block text-xs text-muted-foreground">Up to 15 newest issues that are not Done.</span></span></label>
-                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jira.autoFile} onCheckedChange={(checked) => updateJira({ ...jira, autoFile: checked === true })} /><span>File new findings to Jira when the run ends<span className="block text-xs text-muted-foreground">At most 15 per run, each with steps, expected and actual result, severity and screenshot.</span></span></label>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jiraEnabled} onCheckedChange={(checked) => { setJiraEnabled(checked === true); if (checked === true) updateJira({ ...jira, autoFile: runtime?.jira.autoFile === true }); }} /><span>Enable Jira for this run</span></label>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Retest open {jiraProject} issues<span className="block text-xs text-muted-foreground">Up to 15 newest issues that are not Done.</span></span></label>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.autoFile} onCheckedChange={(checked) => updateJira({ ...jira, autoFile: checked === true })} /><span>File new findings to Jira when the run ends<span className="block text-xs text-muted-foreground">At most 15 per run, each with steps, expected and actual result, severity and screenshot.</span></span></label>
                         <div className="grid gap-1.5 sm:max-w-xs"><Label htmlFor="jira-label">Label <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="jira-label" placeholder="e.g. brightleaf" maxLength={64} spellCheck={false} value={jira.label ?? ""} onChange={(event) => updateJira({ ...jira, label: event.target.value })} /><span className="text-xs text-muted-foreground">Only issues with this label are retested, and new issues get it, so the next run retests them too.</span></div>
                       </fieldset>
                     </CollapsibleContent>

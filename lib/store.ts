@@ -3,6 +3,7 @@ import path from "node:path";
 import { deleteRunCredentials } from "./credentials";
 import { query } from "./db";
 import { estimateCost, llmPricing } from "./pricing";
+import { notifySlackRun } from "./slack";
 import type { CaseCounts, FindingSummary, Session, SessionStatus, SessionSummary, TokenUsage } from "./types";
 
 const DATA_ROOT = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(process.cwd(), "data");
@@ -108,6 +109,7 @@ export async function saveSession(session: Session) {
   const ownerId = session.ownerId ?? FALLBACK_OWNER;
   session.ownerId = ownerId;
   const payload = JSON.stringify(session);
+  const shouldNotify = !session.parentId && !!session.slackConnectionId && (session.status === "complete" || session.status === "error");
   const workers = session.workers ?? [];
   const caseCounts = sessionCaseCounts(session);
   const workerCount = session.workers?.length ?? 1;
@@ -159,6 +161,9 @@ export async function saveSession(session: Session) {
         session.usage?.calls ?? 0,
       ],
     );
+    if (shouldNotify) {
+      await notifySlackRun(session).catch(() => console.error("Could not deliver the run notification."));
+    }
   });
   saves.set(session.id, pending);
   try { await pending; }

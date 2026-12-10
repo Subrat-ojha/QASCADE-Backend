@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { findingKey } from "./finding-id";
-import { claimJiraFiling, commentOnIssue, completeJiraFiling, createJiraIssue, jiraConfig, releaseJiraFiling } from "./jira";
+import { claimJiraFiling, commentOnIssue, completeJiraFiling, createJiraIssue, releaseJiraFiling } from "./jira";
+import { jiraConnection } from "./jira-connection";
 import { chat, emptyUsage } from "./llm";
 import { sessionDir } from "./store";
 import type { Bug, JiraKnownIssue, JiraRetestOutcome, JiraRunSync, Session, TestCase, WorkerSummary } from "./types";
@@ -41,8 +42,7 @@ const outcomeText: Record<JiraRetestOutcome, string> = {
   unverified: "Could not be verified",
 };
 
-function findingLink(runId: string, bug: Bug) {
-  const appUrl = jiraConfig()?.appUrl;
+function findingLink(runId: string, bug: Bug, appUrl: string | null) {
   return appUrl ? `${appUrl}/bugs/${encodeURIComponent(runId)}/${bug.id}` : undefined;
 }
 
@@ -88,6 +88,12 @@ export async function syncRunToJira(parent: Session): Promise<JiraRunSync> {
   const config = parent.jira!;
   const known = config.knownIssues ?? [];
   const sync: JiraRunSync = { at: Date.now(), filed: [], retested: [], matched: [], overCap: [], errors: [] };
+  let connection;
+  try { connection = await jiraConnection.getJiraConfig(parent); }
+  catch {
+    sync.errors.push("The run's Jira connection is unavailable or changed. Reconnect in Settings and start a new Jira-linked run.");
+    return sync;
+  }
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
   const cases: TestCase[] = (parent.workers ?? []).flatMap((worker) => worker.testCases);
 
@@ -113,10 +119,10 @@ export async function syncRunToJira(parent: Session): Promise<JiraRunSync> {
       const outcome: JiraRetestOutcome = bugs.length ? "reproduced" : test?.status === "passed" ? "not_reproduced" : "unverified";
       sync.retested.push({ key: issue.key, url: issue.url, outcome, bugIds: bugs.map((bug) => bug.id) });
       try {
-        await commentOnIssue(issue.key, [
+        await commentOnIssue(parent, issue.key, [
           { label: "QASCADE retest: ", value: outcomeText[outcome] },
           { label: "Run: ", value: `${parent.id} (${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC)` },
-          ...bugs.map((bug) => ({ label: "Evidence: ", value: `${findingKey(parent.id, bug.id)} ${bug.title}`, href: findingLink(parent.id, bug) })),
+          ...bugs.map((bug) => ({ label: "Evidence: ", value: `${findingKey(parent.id, bug.id)} ${bug.title}`, href: findingLink(parent.id, bug, connection.appUrl) })),
           ...(test?.notes ? [{ label: "Agent notes: ", value: test.notes }] : []),
           ...(!test && !bugs.length ? [{ value: "No retest result was recorded for this issue in this run." }] : []),
           { value: "Automated agent observation. Verify before changing the issue status." },
@@ -133,7 +139,7 @@ export async function syncRunToJira(parent: Session): Promise<JiraRunSync> {
     sync.overCap = fresh.slice(MAX_AUTO_FILE).map((bug) => bug.id);
     for (const bug of fresh.slice(0, MAX_AUTO_FILE)) {
       try {
-        const claim = await claimJiraFiling(parent.id, bug.id, parent.ownerId ?? "local");
+        const claim = await claimJiraFiling(parent.id, bug.id, parent.ownerId!);
         if (claim === "pending") { sync.errors.push(`${findingKey(parent.id, bug.id)} is already being filed elsewhere.`); continue; }
         if (claim !== "claimed") { sync.filed.push({ bugId: bug.id, ...claim }); continue; }
         let result: Awaited<ReturnType<typeof createJiraIssue>>;

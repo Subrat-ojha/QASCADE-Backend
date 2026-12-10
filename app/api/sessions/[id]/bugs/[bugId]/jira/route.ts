@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import { requireUser, unauthorized } from "@/lib/auth/guard";
-import { claimJiraFiling, completeJiraFiling, createJiraIssue, getJiraLink, JiraError, jiraStatus, releaseJiraFiling } from "@/lib/jira";
+import { claimJiraFiling, completeJiraFiling, createJiraIssue, getJiraLink, JiraError, releaseJiraFiling } from "@/lib/jira";
+import { jiraConnection } from "@/lib/jira-connection";
+import { IntegrationError } from "@/lib/integrations";
 import { getOwnedSession, sessionDir } from "@/lib/store";
 
 type Context = { params: Promise<{ id: string; bugId: string }> };
@@ -19,7 +21,14 @@ export async function GET(_request: Request, context: Context) {
   if (!user) return unauthorized();
   const found = await ownedFinding(context, user.id);
   if (!found) return Response.json({ error: "Finding not found." }, { status: 404 });
-  const jira = jiraStatus();
+  let jira: { configured: boolean; connected: boolean; projectKey?: string };
+  try {
+    const config = await jiraConnection.getJiraConfig(found.session);
+    jira = { configured: true, connected: true, projectKey: config.projectKey };
+  } catch (error) {
+    if (!(error instanceof IntegrationError)) throw error;
+    jira = { configured: false, connected: false };
+  }
   const issue = await getJiraLink(found.session.id, found.bug.id);
   return Response.json({ ...jira, issue });
 }
@@ -29,7 +38,10 @@ export async function POST(_request: Request, context: Context) {
   if (!user) return unauthorized();
   const found = await ownedFinding(context, user.id);
   if (!found) return Response.json({ error: "Finding not found." }, { status: 404 });
-  if (!jiraStatus().configured) return Response.json({ error: "Jira is not configured on the server. Ask the workspace operator to set the JIRA_* variables." }, { status: 503 });
+  try { await jiraConnection.getJiraConfig(found.session); }
+  catch (error) {
+    return Response.json({ error: error instanceof IntegrationError ? error.message : "Could not load your Jira connection." }, { status: error instanceof IntegrationError ? error.status : 500 });
+  }
   const { session, bug } = found;
 
   const claim = await claimJiraFiling(session.id, bug.id, user.id);
@@ -49,7 +61,7 @@ export async function POST(_request: Request, context: Context) {
     });
   } catch (error) {
     await releaseJiraFiling(session.id, bug.id).catch(() => {});
-    if (error instanceof JiraError) return Response.json({ error: error.message }, { status: 502 });
+    if (error instanceof JiraError || error instanceof IntegrationError) return Response.json({ error: error.message }, { status: error instanceof IntegrationError ? error.status : 502 });
     console.error("Could not create Jira issue:", error);
     return Response.json({ error: "Could not create the Jira issue." }, { status: 500 });
   }

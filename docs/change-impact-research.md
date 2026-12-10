@@ -27,7 +27,7 @@ The categories are useful, but not mutually exclusive or all selection algorithm
 
 ## Recommendation for this private-beta app
 
-**Current implementation:** a per-user GitHub OAuth connection loads repositories and open PRs. Change Impact automatically retrieves PR descriptions, file changes, immutable base/head source snapshots and successful deployment URLs for those commits. A JS/TS dependency graph traces supported imports and their reverse-transitive consumers across both revisions. The configured model selects or proposes behavioral checks using PR/code context and relevant owned run observations. Saved plans retain source SHAs, dependency paths, selection reasons and historical case links.
+**Current implementation:** a per-user GitHub App authorization loads open PRs only from the repository subset approved in Settings. Change Impact automatically retrieves PR descriptions, file changes, immutable base/head source snapshots and successful deployment URLs for those commits. A JS/TS dependency graph traces supported imports and their reverse-transitive consumers across both revisions. The configured model selects or proposes behavioral checks using PR/code context and relevant owned run observations. Saved plans retain source SHAs, dependency paths, selection reasons and historical case links.
 
 Execution rechecks the PR revisions, preserves required regression/smoke checks and uses the existing authenticated browser-worker pipeline. Optional base/changed runs request the same stable-ID checks on both deployments. The result compares recorded statuses with source-case links; absent, blocked and skipped assertions remain inconclusive.
 
@@ -35,7 +35,7 @@ Execution rechecks the PR revisions, preserves required regression/smoke checks 
 
 Before/after currently means paired observed case outcomes, not deterministic recorded-session replay, screenshot pixel comparison or proof of change causation. CI must supply deployed base/head environments; QASCADE does not execute repository code or deploy it. Users initiate PR analysis and approve browser runs; it does not silently run on every webhook.
 
-The administrator configures the GitHub OAuth App once; each user connects their own account. OAuth's `repo` scope is broader than the integration's read-only API usage and is disclosed before connection. Tokens are encrypted and never enter LLM context. Setup and operational limits are documented in `SETUP.md`.
+The administrator configures the GitHub App once; each user connects their own account and selects an allowed repository subset. The App requires only read-only Contents, Pull requests and Deployments permissions (plus mandatory Metadata); broad OAuth `repo` scope is not used. Tokens are encrypted and never enter LLM context. Setup and operational limits are documented in `SETUP.md`.
 
 **Future evidence integration:** instrumented method/line coverage and controlled screenshot/replay comparisons require their own collection and freshness guarantees. They cannot be reconstructed from ordinary run history. Scheduled full regressions and shadow evaluation of selection against full runs remain advisable before treating omissions as safe. [2][3][4]
 

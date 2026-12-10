@@ -87,22 +87,42 @@ create table if not exists qa_run_credentials (
   created_at timestamptz not null default now()
 );
 
--- GitHub OAuth tokens are owner-scoped and encrypted; states are one-use and short lived.
-create table if not exists qa_github_connections (
-  owner_id text primary key,
-  github_user_id text not null,
-  login text not null,
+-- Personal integrations share authenticated encryption and one-use authorization attempts.
+create table if not exists qa_integration_connections (
+  id uuid primary key default gen_random_uuid(),
+  owner_id text not null,
+  provider text not null check (provider in ('jira', 'github', 'slack')),
+  external_account_id text not null,
+  display_name text not null,
   ciphertext text not null,
-  updated_at timestamptz not null default now()
+  config jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (owner_id, provider)
 );
 
-create table if not exists qa_github_oauth_states (
+create table if not exists qa_integration_oauth_states (
   state_hash text primary key,
   owner_id text not null,
+  provider text not null check (provider in ('jira', 'github', 'slack')),
   verifier text not null,
+  return_to text not null,
+  consumed_at timestamptz,
   expires_at timestamptz not null
 );
-create index if not exists qa_github_oauth_states_expiry_idx on qa_github_oauth_states (expires_at);
+alter table qa_integration_oauth_states add column if not exists consumed_at timestamptz;
+create index if not exists qa_integration_oauth_states_expiry_idx on qa_integration_oauth_states (expires_at);
+
+-- Historical delivery claims survive disconnect and never contain credentials.
+create table if not exists qa_integration_notifications (
+  session_id text not null references qa_sessions(id) on delete cascade,
+  connection_id uuid not null,
+  event text not null check (event in ('completed', 'failed')),
+  status text not null,
+  error text,
+  created_at timestamptz not null default now(),
+  unique (session_id, connection_id, event)
+);
 
 -- PR snapshots, selection provenance and paired run links; no repository credentials in payloads.
 create table if not exists qa_change_impacts (

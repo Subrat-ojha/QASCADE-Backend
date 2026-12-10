@@ -1,3 +1,4 @@
+import { integrationStore } from "./integrations";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type pg from "pg";
@@ -6,12 +7,18 @@ import type { Session } from "./types";
 test("composer and impact runs share SSRF, input, credential and quota checks and preserve approved cases", async () => {
  const runtime = globalThis as typeof globalThis & {__qaPool?:pg.Pool};
  const previousPool=runtime.__qaPool;
- const previousEnv={LLM_API_KEY:process.env.LLM_API_KEY,RUNNER_MODE:process.env.RUNNER_MODE,ALLOW_PRIVATE_TARGETS:process.env.ALLOW_PRIVATE_TARGETS,CREDENTIALS_KEY:process.env.CREDENTIALS_KEY,MAX_RUNS_PER_DAY:process.env.MAX_RUNS_PER_DAY,MAX_ACTIVE_RUNS:process.env.MAX_ACTIVE_RUNS};
- process.env.RUNNER_MODE="queue";process.env.ALLOW_PRIVATE_TARGETS="false";process.env.LLM_API_KEY="test-model-key";process.env.CREDENTIALS_KEY="test-credential-key-for-isolated-check";process.env.MAX_RUNS_PER_DAY="10";process.env.MAX_ACTIVE_RUNS="2";
+ const previousEnv={LLM_API_KEY:process.env.LLM_API_KEY,RUNNER_MODE:process.env.RUNNER_MODE,ALLOW_PRIVATE_TARGETS:process.env.ALLOW_PRIVATE_TARGETS,CREDENTIALS_KEY:process.env.CREDENTIALS_KEY,MAX_RUNS_PER_DAY:process.env.MAX_RUNS_PER_DAY,MAX_ACTIVE_RUNS:process.env.MAX_ACTIVE_RUNS,INTEGRATIONS_KEY:process.env.INTEGRATIONS_KEY};
+ process.env.RUNNER_MODE="queue";process.env.ALLOW_PRIVATE_TARGETS="false";process.env.LLM_API_KEY="test-model-key";process.env.CREDENTIALS_KEY="test-credential-key-for-isolated-check";process.env.INTEGRATIONS_KEY="test-integration-key-for-isolated-check";process.env.MAX_RUNS_PER_DAY="10";process.env.MAX_ACTIVE_RUNS="2";
  let active=0,today=0;
  const saved:Session[]=[];
  const encrypted:string[]=[];
+ let integrationRow: Record<string, unknown> | undefined;
  runtime.__qaPool={query:async(sql:string,values:unknown[]=[])=>{
+  if(sql.startsWith("insert into qa_integration_connections")){
+   integrationRow={id:"jira-connection-id",owner_id:values[0],provider:values[1],external_account_id:values[2],display_name:values[3],ciphertext:values[4],config:JSON.parse(String(values[5]))};
+   return {rows:[{id:"jira-connection-id"}],rowCount:1};
+  }
+  if(sql.includes("from qa_integration_connections"))return {rows:integrationRow&&integrationRow.owner_id===values[0]&&integrationRow.provider===values[1]?[integrationRow]:[],rowCount:1};
   if(sql.includes("count(*) filter")&&sql.includes("runs_today"))return {rows:[{runs_today:today,active_runs:active}],rowCount:1};
   if(sql.includes("insert into qa_sessions"))saved.push(JSON.parse(values[12] as string));
   if(sql.includes("insert into qa_run_credentials"))encrypted.push(values[2] as string);
@@ -42,6 +49,19 @@ test("composer and impact runs share SSRF, input, credential and quota checks an
   assert.equal(saved.at(-1)?.scenarioDiscoveryId, "discovery123");
   assert.equal(discovery.runOptions?.maxSteps, 12);
   assert.equal(discovery.executionPlan, undefined);
+  assert.equal(result.jira, undefined);
+  await integrationStore.save("owner", "jira", { externalAccountId: "jira-account", displayName: "Test account", credentials: { baseUrl: "https://team.atlassian.net", email: "test@example.com", token: "private-jira-token" }, config: { projectKey: "QA", issueType: "10001", autoFile: true } });
+  const unlinked = await startOwnedRun("owner", { prompt: "https://93.184.216.34" });
+  assert.equal(unlinked.jira, undefined, "saved defaults cannot opt a run into Jira");
+  const linked = await startOwnedRun("owner", { prompt: "https://93.184.216.34", jira: { retestKnown: true } });
+  assert.deepEqual(linked.jira, { retestKnown: true, autoFile: true, connectionId: "jira-connection-id", baseUrl: "https://team.atlassian.net", projectKey: "QA", issueType: "10001" });
+  assert.deepEqual(saved.at(-1)?.jira, linked.jira);
+  assert.ok(!JSON.stringify(linked).includes("private-jira-token"));
+  const manual = await startOwnedRun("owner", { prompt: "https://93.184.216.34", jira: { retestKnown: true, autoFile: false } });
+  assert.equal(manual.jira?.autoFile, false, "explicit per-run choices override saved defaults");
+  const disabled = await startOwnedRun("owner", { prompt: "https://93.184.216.34", jira: { retestKnown: false, autoFile: false } });
+  assert.equal(disabled.jira, undefined);
+  await assert.rejects(() => startOwnedRun("another-owner", { prompt: "https://93.184.216.34", jira: { retestKnown: true } }), /Connect your Jira account/);
  }finally{
   runtime.__qaPool=previousPool;
   for(const [key,value]of Object.entries(previousEnv)){if(value===undefined)delete process.env[key];else process.env[key]=value;}

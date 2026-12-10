@@ -269,8 +269,9 @@ The queue is deliberately small and durable:
 | `qa_guidance` | Live owner→worker messages | `session_id`, `worker_id` (null = all), `text`, `created_at` |
 | `qa_run_credentials` | Encrypted one-run test account | `session_id` PK, `owner_id`, `ciphertext` |
 | `qa_jira_issues` | One Jira filing per finding | `(session_id, bug_id)` PK, `status`, `issue_key`, `issue_url` |
-| `qa_github_connections` | Owner-scoped GitHub token | `owner_id` PK, `github_user_id`, `login`, `ciphertext` |
-| `qa_github_oauth_states` | One-use PKCE state | `state_hash` PK, `owner_id`, `verifier`, `expires_at` |
+| `qa_integration_connections` | Encrypted personal Jira, GitHub and Slack connections | `id`, `owner_id`, `provider`, `external_account_id`, `ciphertext`, `config`; unique owner/provider |
+| `qa_integration_oauth_states` | Owner/provider-bound one-use OAuth state | `state_hash`, `owner_id`, `provider`, `verifier`, `return_to`, `expires_at` |
+| `qa_integration_notifications` | At-most-once terminal Slack delivery claims | unique `(session_id, connection_id, event)`, `status`, safe `error` |
 | `qa_change_impacts` | PR analysis | `id`, `owner_id`, `repository`, `pull_number`, `status`, `launch_claimed`, `payload jsonb` |
 | `qa_regression_suites` | Suite definitions | `id`, `owner_id`, `revision`, `archived`, `payload jsonb` |
 | `qa_regression_suite_runs` | Execution records | `id`, `suite_id`, `owner_id`, `request_key`, `trigger`, `status`, `payload jsonb`; unique `(suite_id, request_key)` |
@@ -719,6 +720,12 @@ Suite-level:
 
 UI (`/regression-suites`): suite list with search, archived toggle, enabled/total counts and revision; create dialog; workspace with **Assertions**, **Executions**, **Schedule & CI**; edit suite; import recorded cases; run dialog (deployment URL, selectable assertions, one-run account override); archive confirmation; execution history and per-execution detail with links to case evidence.
 
+### 12.9 Operational validation
+
+- Mutation routes for suites, scheduling, CI tokens, Scenario Discovery and Change Impact use `lib/request-origin.ts`. It accepts the request URL origin and the configured public `APP_URL` while rejecting foreign origins and `sec-fetch-site: cross-site`. This is required when Docker exposes `localhost:3211` but the container sees `localhost:3000`.
+- A live Docker verification created **ResumeXpert — Core Regression** with four enabled checks against `https://resumexpert.ai/`. The execution froze revision 1 and returned **3 passed, 1 failed, 0 blocked, 0 unverified**; the failure was the known footer-link defect and linked to its evidence/finding.
+- The execution-list label distinguishes scope from outcome (`4 checks · failed`); the detail view shows the exact passed/failed/blocked/unverified counts.
+
 ---
 
 ## 13. Workflow 3 — Change Impact (GitHub PRs)
@@ -732,10 +739,10 @@ Explicit limits: static dependency analysis is not runtime coverage; the selecti
 ### 13.2 GitHub OAuth
 
 - Connect starts `GET /api/integrations/github/connect`: config check, 32-byte state + PKCE verifier, state hash stored for 10 minutes, single use.
-- Callback deletes the state row atomically (`DELETE … RETURNING`) before exchanging the code, then calls `/user` to bind the GitHub identity.
-- Scope is `repo` (broad write scope; QASCADE only issues read requests). `APP_URL` must be an HTTPS origin (HTTP only for localhost).
-- Tokens are AES-256-GCM encrypted with AAD = owner; refresh tokens are used 60 s before expiry and the GitHub user id is re-verified; ciphertext swaps are compare-and-swap.
-- Disconnect deletes both the connection and any pending states.
+- Callback atomically marks the state consumed before exchanging the code, then calls `/user` to bind the GitHub identity. The final encrypted save deletes the still-valid consumed attempt in the same statement; disconnect invalidates that attempt, so an in-flight callback cannot recreate credentials after disconnect.
+- Authorization uses a GitHub App, not broad OAuth `repo` scope. Users install the App on approved repositories and select QASCADE's allowed subset in Settings. `APP_URL` must be an HTTPS origin (HTTP only for localhost).
+- Tokens are AES-256-GCM encrypted with owner/provider-bound AAD and dedicated `INTEGRATIONS_KEY`; refresh tokens are used before expiry and the GitHub identity is re-verified; credential updates use compare-and-swap.
+- Disconnect revokes the current user token (not every token for the external GitHub account), deletes the local connection with CAS and cancels pending/consumed authorization attempts. Failed remote revocation is reported and keeps the row for retry; already-invalid tokens and unreadable ciphertext have explicit local recovery.
 - All GitHub requests pin the API origin, refuse redirects, cap response bytes, handle rate limits with retry hints, and never echo tokens/codes.
 
 ### 13.3 Snapshot pipeline
@@ -786,7 +793,7 @@ Every gap becomes a visible warning, not silent confidence.
 | GET / POST | `/api/change-impact` | List analyses / analyze a PR |
 | GET | `/api/change-impact/[id]` | Analysis + comparison + run statuses |
 | POST | `/api/change-impact/[id]/run` | Launch head (and optional base) checks |
-| GET / DELETE | `/api/integrations/github` | Connection status / disconnect |
+| GET / PUT / DELETE | `/api/integrations/github` | Connection status / save repository selection / disconnect |
 | GET | `/api/integrations/github/connect` | Start OAuth |
 | GET | `/api/integrations/github/callback` | Finish OAuth |
 | GET | `/api/integrations/github/repositories` | List accessible repos |
@@ -800,9 +807,9 @@ UI (`/change-impact`): connect card; repository/PR selectors; optional applicati
 
 ### 14.1 Jira Cloud (optional)
 
-- Configured by `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` and optional `JIRA_ISSUE_TYPE`.
+- Each signed-in user connects their own Jira Cloud site, email and API token in **Settings → Integrations**, verifies accessible projects/types, and chooses filing defaults. Shared `JIRA_*` configuration is not used.
 - Each finding’s detail page offers **Create Jira issue**; a finding can be filed once.
-- Filing uses ADF plain-text nodes, labels `qascade` and `qascade-severity-<level>`, and the configured account; the requesting user is named in the description.
+- Filing uses ADF plain-text nodes, labels `qascade` and `qascade-severity-<level>`, and the owner's connected account; the requesting user is named in the description.
 - A `pending` row in `qa_jira_issues` is the claim that prevents double filing; failure releases the claim; a created-but-unrecorded issue warns the user not to re-file.
 - Screenshot attachment is attempted; attachment failure is reported without treating the whole filing as failed.
 - Evidence links are added only when `APP_URL` is set.
@@ -825,7 +832,11 @@ UI (`/change-impact`): connect card; repository/PR selectors; optional applicati
 
 ### 14.4 GitHub
 
-Covered in §13.2. Read-only usage despite `repo` scope; disconnect does not revoke the GitHub grant itself (users can revoke in GitHub).
+Covered in §13.2. A read-only GitHub App and the user's selected repository subset bound access; disconnect revokes the current user token and removes the local connection.
+
+### 14.5 Slack
+
+Users connect a workspace through OAuth in **Settings → Integrations**, invite the bot to a channel, and choose completed/error notification events. Slack token rotation must be disabled; expiring grants are rejected. Stopped runs do not notify; an empty event selection pauses delivery. Notifications contain plain-text status/counts and an application link, never untrusted page markup or credentials. Runs capture the connection lifetime, channel ID and event policy at startup; later edits or reconnecting cannot redirect/change a queued notification. Delivery claims prevent duplicate attempts, and delivery failures do not change test outcomes.
 
 ---
 
@@ -948,7 +959,7 @@ Covered in §13.2. Read-only usage despite `repo` scope; disconnect does not rev
 
 ### 16.7 Change Impact journey
 
-1. Open `/change-impact` → **Connect GitHub** (if the server is configured). Authorize the OAuth app.
+1. Open **Settings → Integrations**, install the read-only GitHub App on approved repositories, connect your account and select allowed repositories.
 2. Pick a repository and an open pull request (or supply an application URL if GitHub has no deployment).
 3. **Analyze pull request**: watch the `analyzing` state; then review:
    - summary, base→head SHAs, changed/affected counts, planned checks;
@@ -1026,7 +1037,7 @@ All routes require a Neon Auth session unless noted. All errors are JSON `{ erro
 | GET / POST | `/api/change-impact` |
 | GET | `/api/change-impact/[id]` |
 | POST | `/api/change-impact/[id]/run` |
-| GET / DELETE | `/api/integrations/github` |
+| GET / PUT / DELETE | `/api/integrations/github` |
 | GET | `/api/integrations/github/connect` |
 | GET | `/api/integrations/github/callback` |
 | GET | `/api/integrations/github/repositories` |
@@ -1070,9 +1081,10 @@ All routes require a Neon Auth session unless noted. All errors are JSON `{ erro
 | `ALLOW_PRIVATE_TARGETS` | `false` | Trusted-machine-only escape hatch |
 | `HEADLESS` | `true` | Show/hide Chromium |
 | `SIGNUP_ALLOWLIST` | empty | Restrict email/password sign-ups |
-| `JIRA_*` | empty | Jira filing |
-| `APP_URL` | empty | GitHub OAuth callback + Jira evidence links |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | GitHub OAuth App |
+| `INTEGRATIONS_KEY` | required for integrations | Dedicated encryption secret, shared by web and workers |
+| `APP_URL` | empty | Provider callbacks and evidence links |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG` | empty | Read-only GitHub App |
+| `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | empty | Slack OAuth app |
 | `DATA_DIR` | `./data` | Artifact root |
 | `FFMPEG_PATH` | `ffmpeg` | Clip encoder |
 
@@ -1112,19 +1124,22 @@ The deployment guide covers Oracle Cloud Always Free, GCP e2-micro, Cloudflare T
 - keep `.env.local` out of images/source control;
 - set per-user quotas appropriate to the host;
 - back up the artifact volume and Neon;
-- if Jira is enabled, use a token that can only create issues in the intended project.
+- if Jira is enabled, each connected token should be limited to creating issues in its intended project.
 
 ---
 
 ## 19. Testing and verification
 
-- **Unit tests:** 19 `*.test.ts` files using `node:test` + `node:assert/strict`, run with `tsx`. Coverage includes:
+- **Unit tests:** 25 `*.test.ts` files / 159 tests using `node:test` + `node:assert/strict`, run with `tsx`. Coverage includes:
   - scenario config normalization, candidate revisions, review rules, rediscovery, validation results, promotion;
   - suite normalization, import, selection, aggregation, retries, prompt bounds;
   - suite automation intervals, schedules, CI tokens, trigger contract;
   - suite credential encryption/AAD;
+  - same-origin mutation validation with Docker public/internal origins and foreign-origin rejection;
   - impact graph resolution, selector bounds/evidence validation, comparison;
-  - GitHub OAuth/normalization/errors, replay segments/clips, run start, approved execution, browser scenario policy;
+  - GitHub OAuth/App permissions/repository selection, shared integration encryption and authorization/disconnect CAS;
+  - Jira connection/run snapshots and filing, Slack OAuth/channel settings and pinned notification lifecycle;
+  - replay segments/clips, run start, approved execution, browser scenario policy;
   - LLM usage/pricing.
 - **Build gate:** `npm run build` builds Next.js and checks TypeScript.
 - **No configured lint/test script in `package.json`;** tests are run ad hoc (`node --import tsx --test lib/*.test.ts` or similar) and behavior changes should be verified in a real browser.
@@ -1161,10 +1176,10 @@ The deployment guide covers Oracle Cloud Always Free, GCP e2-micro, Cloudflare T
 - **No object storage/Redis yet.** Artifacts require a shared volume; live frames require the same host or a shared filesystem.
 - **LLM cost and latency.** Long runs consume real tokens; the product estimates cost but does not enforce a dollar cap.
 - **LLM provider dependency.** Any OpenAI-compatible tool-calling model works, but quality varies; vision is optional.
-- **GitHub `repo` scope is broad.** QASCADE only reads, but the grant includes write; users can revoke it in GitHub.
+- **Private repository disclosure.** Relevant source snippets are sent to the configured model provider; only select repositories approved for that use.
 - **mail.tm is a third-party disposable-inbox service.** Availability and deliverability are outside the product.
 - **Private beta.** No billing, organizations/RBAC, SSO, audit export, or per-tenant isolation beyond owner IDs.
-- **Single Jira account.** All issues are created by the configured account; attribution is in the description.
+- **Personal integrations only.** Jira, GitHub and Slack connections belong to one user; shared workspace connections require a future team/RBAC model.
 - **Email/password allowlist does not govern Google sign-ups.** Google is controlled by the Neon Auth provider.
 - **Older runs may lack case tracking.** The UI labels them “untracked” and never infers passes.
 - **No fixed coverage percentage.** The product refuses to display whole-site coverage without a measurable denominator.

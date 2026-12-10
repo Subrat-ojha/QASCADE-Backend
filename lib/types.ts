@@ -97,8 +97,8 @@ export type RuntimeInfo = {
   defaults: Required<RunOptions>;
   bounds: { maxWorkers: number; concurrency: number; maxSteps: number };
   fixtures: string[];
-  /** Whether findings can be filed to Jira from this server. */
-  jira: { configured: boolean; projectKey?: string };
+  /** Whether the signed-in user has connected Jira. */
+  jira: { configured: boolean; projectKey?: string; autoFile?: boolean };
   pricing: LlmPricing;
 };
 
@@ -125,6 +125,10 @@ export type JiraRunSync = {
 export type JiraRunConfig = {
   retestKnown: boolean;
   autoFile: boolean;
+  connectionId?: string;
+  baseUrl?: string;
+  projectKey?: string;
+  issueType?: string;
   /** Only open issues with this label are retested; new issues get it too. */
   label?: string;
   knownIssues?: JiraKnownIssue[];
@@ -183,6 +187,11 @@ export type Session = {
   usage?: TokenUsage;
   /** Jira retest and write-back settings and results for a top-level run. */
   jira?: JiraRunConfig;
+  /** Owner connection and destination snapshot; later edits never redirect an existing run. */
+  slackConnectionId?: string;
+  slackConnectionRevision?: string;
+  slackChannelId?: string;
+  slackEvents?: ("completed" | "failed")[];
   /** Response-only, never stored: tokens used by the run and all of its workers. Set by GET /api/sessions/[id] for top-level runs. */
   runUsage?: TokenUsage;
   /** Response-only, never stored: estimated US dollar cost of `runUsage`; absent when usage or prices are unknown. */

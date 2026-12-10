@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { parseCredentials } from "./credentials";
 import { getPool, query } from "./db";
+import { isSameOriginRequest } from "./request-origin";
 import { RunRequestError, startOwnedRun } from "./run-start";
 import { checkTargetUrl } from "./safety";
 import { getOwnedSession, stopSession } from "./store";
@@ -327,7 +328,7 @@ export async function promoteScenarioCandidates(owner: string, id: string, input
 }
 export async function scenarioRequest(request: Request, bodyRequired = true): Promise<Record<string, unknown>> {
   const origin = request.headers.get("origin");
-  if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") throw new ScenarioError("Cross-origin requests are not allowed.", 403);
+  if (!isSameOriginRequest(request)) throw new ScenarioError("Cross-origin requests are not allowed.", 403);
   const max = 512 * 1024;
   const declared = request.headers.get("content-length");
   if (declared && Number(declared) > max) throw new ScenarioError("Request body exceeds 512 KiB.", 413);

@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import type { FixtureUpload } from "./agent";
 import { parseCredentials } from "./credentials";
 import { getPool, query } from "./db";
+import { isSameOriginRequest } from "./request-origin";
 import { RunRequestError, startOwnedRun } from "./run-start";
 import { checkTargetUrl } from "./safety";
 import { getOwnedSession } from "./store";
@@ -267,8 +268,7 @@ export async function runSuite(owner: string, id: string, input: Record<string, 
 }
 
 export async function suiteRequest(request: Request): Promise<{ input: Record<string, unknown>; fixtures: FixtureUpload[] }> {
-  const origin = request.headers.get("origin");
-  if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") throw new SuiteError("Cross-origin requests are not allowed.", 403);
+  if (!isSameOriginRequest(request)) throw new SuiteError("Cross-origin requests are not allowed.", 403);
   const fixtures: FixtureUpload[] = [];
   let input: unknown;
   if (request.headers.get("content-type")?.includes("multipart/form-data")) {

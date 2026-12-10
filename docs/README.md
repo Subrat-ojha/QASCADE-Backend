@@ -18,6 +18,11 @@ setup and deployment, see [`../SETUP.md`](../SETUP.md) and [`../DEPLOY.md`](../D
 | How QASCADE compares with manual QA, scripted E2E, low-code tools and other AI browser agents | [COMPETITORS.md](COMPETITORS.md) |
 | What happens from the moment a brief is submitted to the moment a finding is replayed | [HOW-IT-WORKS.md](HOW-IT-WORKS.md) |
 | Frontend, backend, database, browser engine, security, APIs and deployment | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Hackathon pitch covering the whole application, architecture, live proof, limitations and flexing points | [HACKATHON_PRESENTATION.md](HACKATHON_PRESENTATION.md) |
+| Regression Suite concepts, user journey, architecture and a ready presentation | [REGRESSION_SUITE_PRESENTATION.md](REGRESSION_SUITE_PRESENTATION.md) |
+| Broad presentation Q&A for the complete QASCADE application | [QASCADE_PRESENTATION_QA.md](QASCADE_PRESENTATION_QA.md) |
+| Deep technical, security, scale and hostile-question preparation | [QASCADE_DEEP_QA.md](QASCADE_DEEP_QA.md) |
+| Deeper Regression Suite-specific Q&A | [REGRESSION_SUITE_QA.md](REGRESSION_SUITE_QA.md) |
 
 ## The one-paragraph model
 
@@ -111,4 +116,10 @@ worker.ts              worker entry point
 - [`COMPETITORS.md`](COMPETITORS.md) — category-level positioning and honest trade-offs.
 - [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) — the full lifecycle plus a UI reading guide.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — frontend/backend internals, APIs, security, deployment.
+- [`HACKATHON_PRESENTATION.md`](HACKATHON_PRESENTATION.md) — whole-product hackathon pitch: architecture, runtime lifecycle, evidence model, flexing points, limitations, 3-minute pitch and demo script.
+- [`REGRESSION_SUITE_PRESENTATION.md`](REGRESSION_SUITE_PRESENTATION.md) — slide-by-slide Regression Suite presentation, architecture diagram, live demo evidence and speaker notes.
+- [`QASCADE_PRESENTATION_QA.md`](QASCADE_PRESENTATION_QA.md) — broad presentation Q&A for the complete application: product, run lifecycle, evidence, AI, security, integrations, workflows, CI, architecture, deployment and limitations.
+- [`QASCADE_DEEP_QA.md`](QASCADE_DEEP_QA.md) — deep technical drill-down: orchestration internals, AI quality, security boundaries, data model, scale, business and hostile questions.
+- [`REGRESSION_SUITE_QA.md`](REGRESSION_SUITE_QA.md) — deeper Regression Suite-specific Q&A appendix.
+- [`regression-suite-research.md`](regression-suite-research.md) — evidence base and vendor comparison for the design.
 - [`../PROJECT_GUIDE.md`](../PROJECT_GUIDE.md) — the long-form codebase study guide.

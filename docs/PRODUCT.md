@@ -173,8 +173,8 @@ from visible provenance, not from a clean dashboard.
 | SSRF protection | Implemented | URL + DNS + per-request guard; private targets opt-in only |
 | Quotas | Implemented | Runs/day, active runs, workers/run, turns/worker |
 | Billing / plans | Not implemented | Private beta; quotas only |
-| Editable regression suite | Not implemented | Sidebar “Regression Suite” is a planned placeholder |
-| CI/CD integrations | Not implemented | No GitHub/Jira/Slack integration in this repo |
+| Editable regression suite | Implemented | Versioned assertions, reviewed enablement, manual/scheduled/CI execution, encrypted test accounts, fixtures and evidence-linked results |
+| CI/CD integrations | Partial | Personal read-only GitHub App PR analysis, Jira filing/retests, Slack run notifications and regression-suite CI triggers; no provider webhooks |
 | SSO / RBAC / audit log | Not implemented | Single role: authenticated owner |
 | Mobile/native app testing | Not implemented | Web targets only |
 | OCR for scanned PDFs | Not implemented | Image-only PDFs are explicitly unsupported |
@@ -185,8 +185,9 @@ Being clear about the boundary makes the product easier to trust:
 
 - **Not a replacement for human QA judgment.** It produces observations and evidence for a
   human to review.
-- **Not a regression suite.** Cases are recorded per run; they are not editable definitions that
-  can be re-executed unchanged in CI.
+- **Not deterministic replay.** Regression suites re-execute reviewed assertions through AI
+  browser workers; they do not replay recorded network traffic or guarantee pixel-identical
+  output.
 - **Not a security scanner.** It performs no penetration testing, fuzzing or exploit attempts.
 - **Not a load tester.** Workers run small, bounded, authorized flows.
 - **Not a guarantee of reproducibility.** A clip shows what happened in that run; it does not
@@ -221,9 +222,9 @@ The current build is intentionally a private beta:
 - Live view is polled JPEG, not a video stream.
 - Findings are agent-reported and require review.
 
-The sidebar already shows the intended next chapter — Change Impact, Defect Prevention,
-Scenario Discovery, Failure Investigation and a Regression Suite — but those screens are
-explicit placeholders, not working features. Do not present them as shipped.
+Change Impact, Scenario Discovery and Regression Suite are shipped workflows. Defect
+Prevention and Failure Investigation remain explicit placeholders. Do not present those two
+planned screens as shipped.
 
 ## 10. How to judge a QASCADE run
 

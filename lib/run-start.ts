@@ -1,6 +1,8 @@
 import { getRuntimeDefaults, startSession, type FixtureUpload } from "./agent";
 import { assertCredentialsKey, parseCredentials } from "./credentials";
-import { isJiraLabel, jiraStatus } from "./jira";
+import { isJiraLabel } from "./jira";
+import { jiraConnection } from "./jira-connection";
+import { IntegrationError } from "./integrations";
 import { checkTargetUrl } from "./safety";
 import { getUserUsage } from "./store";
 import { targetUrls } from "./targets";
@@ -44,7 +46,7 @@ export async function startOwnedRun(ownerId: string, input: {
       options[name] = value;
     }
   }
-  const jira = parseJiraOptions(input.jira);
+  const jira = await parseJiraOptions(ownerId, input.jira);
   if (!process.env.LLM_API_KEY) throw new RunRequestError("LLM_API_KEY is not set. Add it to the server environment and restart.");
   const maxRunsPerDay = Math.max(1, Number(process.env.MAX_RUNS_PER_DAY) || 10);
   const maxActiveRuns = Math.max(1, Number(process.env.MAX_ACTIVE_RUNS) || 2);
@@ -60,18 +62,24 @@ export async function startOwnedRun(ownerId: string, input: {
 }
 
 /** { retestKnown?: boolean, autoFile?: boolean, label?: string }; both flags false means no Jira link. */
-function parseJiraOptions(value: unknown): JiraRunConfig | undefined {
+async function parseJiraOptions(ownerId: string, value: unknown): Promise<JiraRunConfig | undefined> {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) throw new RunRequestError("Jira options must be a plain JSON object.");
   const record = value as Record<string, unknown>;
   if (Object.keys(record).some((key) => !["retestKnown", "autoFile", "label"].includes(key))) throw new RunRequestError("Unknown Jira option. Use retestKnown, autoFile or label.");
   if ((record.retestKnown !== undefined && typeof record.retestKnown !== "boolean") || (record.autoFile !== undefined && typeof record.autoFile !== "boolean")) throw new RunRequestError("Jira retestKnown and autoFile must be true or false.");
   const retestKnown = record.retestKnown === true;
-  const autoFile = record.autoFile === true;
+  // A submitted Jira object is opt-in; a missing object never enables the integration.
+  if (record.retestKnown !== true && record.autoFile === false) return undefined;
+  let connection;
+  try { connection = await jiraConnection.getJiraConfig({ ownerId }); }
+  catch (error) {
+    throw new RunRequestError(error instanceof IntegrationError ? error.message : "Could not load your Jira connection.", error instanceof IntegrationError ? error.status : 500);
+  }
+  const autoFile = record.autoFile === undefined ? connection.autoFile : record.autoFile === true;
   if (!retestKnown && !autoFile) return undefined;
-  if (!jiraStatus().configured) throw new RunRequestError("Jira is not configured on the server.");
   const label = typeof record.label === "string" ? record.label.trim() : "";
   if (record.label !== undefined && typeof record.label !== "string") throw new RunRequestError("The Jira label must be text.");
   if (label && !isJiraLabel(label)) throw new RunRequestError("Jira labels may contain only letters, digits, dot, dash and underscore (no spaces).");
-  return { retestKnown, autoFile, ...(label && { label }) };
+  return { retestKnown, autoFile, ...(label && { label }), connectionId: connection.connectionId, baseUrl: connection.baseUrl, projectKey: connection.projectKey, issueType: connection.issueType };
 }

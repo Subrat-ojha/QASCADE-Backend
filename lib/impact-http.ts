@@ -1,11 +1,11 @@
 import path from "node:path";
 import type { FixtureUpload } from "./agent";
 import { GithubError } from "./github";
+import { isSameOriginRequest } from "./request-origin";
 import { RunRequestError } from "./run-start";
 
 export async function impactRequest(request: Request): Promise<{ input: Record<string, unknown>; fixtures: FixtureUpload[] }> {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) throw new RunRequestError("Cross-origin requests are not allowed.", 403);
+  if (!isSameOriginRequest(request)) throw new RunRequestError("Cross-origin requests are not allowed.", 403);
   const fixtures: FixtureUpload[] = [];
   let input: unknown;
   if (request.headers.get("content-type")?.includes("multipart/form-data")) {
