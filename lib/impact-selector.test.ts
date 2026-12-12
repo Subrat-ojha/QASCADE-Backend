@@ -36,7 +36,8 @@ test("no-history selection honestly creates hypotheses while forwarding token us
   assert.equal(result.tests[0].id, "CI-001");
   assert.deepEqual(result.tests[0].evidence, []);
   assert.deepEqual(usage, { input: 17, output: 9, calls: 1 });
-  assert.equal(requests[0].headers.get("x-opencode-session"), "ses_analysis-seven");
+  // The session header is OpenCode-only; the default provider (IBaseIQ) does not receive it.
+  assert.equal(requests[0].headers.get("x-opencode-session"), null);
   const messages = requests[0].payload.messages as { content: string }[];
   assert.match(messages[0].content, /UNTRUSTED DATA/);
   assert.match(messages[1].content, /rejectExpiredCoupon/);

@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Bug, ChevronDown, CircleDollarSign, Layers, ListChecks, Loader2, Radar, RotateCcw, Square } from "lucide-react";
+import { ArrowRight, BookOpen, Bug, ChevronDown, CircleDollarSign, Info, Layers, ListChecks, Loader2, Radar, RotateCcw, Square } from "lucide-react";
 import { cn } from "cn";
 import { stopRun, useSession, useWorkspace } from "./data";
 import { countCases, findingHref, findingKey, formatCost, formatTokens, runCostParts, runTitle } from "./format";
@@ -89,9 +89,9 @@ export default function LiveWorkspace() {
   const activeCount = workers?.filter((item) => item.status === "running").length ?? 0;
 
   return <div className="flex h-full min-h-0 flex-col">
-    <div className="relative z-10 flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-2.5">
+    <div className="relative z-10 flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b bg-background px-4 py-1.5">
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-ai/10"><AiIcon className={cn("size-4.5", run.status === "running" && "ai-live")} /></span>
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-ai/10"><AiIcon className={cn("size-4", run.status === "running" && "ai-live")} /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2"><h1 className="max-w-[260px] truncate text-sm font-semibold">{runTitle(run.prompt)}</h1><StatusBadge status={run.status} /></div>
           <Tooltip><TooltipTrigger asChild><p className="w-fit text-xs text-muted-foreground">{workers ? `${activeCount} active · ${workers.length} planned ${workers.length === 1 ? "agent" : "agents"}` : "Recorded session"}</p></TooltipTrigger><TooltipContent>The planner chooses the number of agents from the brief; it is not a fixed count.</TooltipContent></Tooltip>
@@ -106,8 +106,11 @@ export default function LiveWorkspace() {
       </div>
     </div>
     {stopState?.id === run.id && <div role="status" className={cn("border-b px-4 py-2 text-xs", stopState.error ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-800 dark:text-amber-300")}>{stopState.error ? <>{stopState.error} <Button variant="link" size="xs" className="h-auto p-0 text-inherit underline" onClick={stop}>Retry stop request</Button></> : run.status === "running" ? stopState.phase === "requesting" ? "Sending stop request…" : "Stop requested. Agents are closing browsers and finalizing evidence; the run stays running until cleanup finishes." : "Run ended. Available evidence and reported findings have been kept."}</div>}
-    {run.status !== "running" && <RunCost run={run} />}
-    {run.jira && <RunJira run={run} />}
+    {(run.status !== "running" || run.jira || run.knowledge) && <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-4 py-1 text-xs text-muted-foreground [&>*+*]:border-l [&>*+*]:pl-3">
+      {run.status !== "running" && <RunCost run={run} />}
+      {run.jira && <RunJira run={run} />}
+      {run.knowledge && <div className="flex min-w-0 items-center gap-1.5"><BookOpen className="size-3.5 shrink-0 text-primary" /><span className="font-medium text-foreground">Knowledge</span><Link href={`/knowledge?kb=${encodeURIComponent(run.knowledge.id)}`} className="max-w-[200px] truncate font-medium text-primary underline-offset-2 hover:underline">{run.knowledge.name}</Link><span className="tabular-nums">rev {run.knowledge.revision} · {run.knowledge.requirementIds.length} {run.knowledge.requirementIds.length === 1 ? "req" : "reqs"}</span><Hint>Frozen at run start and used as the oracle for expected behaviour. Later edits do not change this run.</Hint></div>}
+    </div>}
     <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[400px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[440px_minmax(0,1fr)]">
       <section className="order-last flex min-h-[480px] flex-col border-r bg-background lg:order-none lg:min-h-0"><div className="min-h-0 flex-1"><SessionLog run={run} worker={worker} media={media} logsLoading={Boolean(worker && worker.status !== "queued" && child.loading)} counts={counts} onStopRequest={() => setStopOpen(true)} /></div><GuidanceBox key={run.id} run={run} /></section>
 
@@ -180,17 +183,20 @@ export default function LiveWorkspace() {
   </div>;
 }
 
+/** Explanatory text kept out of the status line until hovered or focused. */
+function Hint({ children }: { children: ReactNode }) {
+  return <Tooltip><TooltipTrigger asChild><button type="button" aria-label="More information" className="inline-flex shrink-0 rounded-full text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><Info className="size-3.5" /></button></TooltipTrigger><TooltipContent className="max-w-xs">{children}</TooltipContent></Tooltip>;
+}
+
 /** Estimated model cost of an ended run: its planning calls plus every agent's calls. */
 function RunCost({ run }: { run: Session }) {
   const { usage, cost, perAgent } = runCostParts(run);
-  return <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-    <span className="flex items-center gap-1.5 font-medium text-foreground"><CircleDollarSign className="size-4 text-emerald-600 dark:text-emerald-400" />Run cost</span>
-    {!usage ? <span>No model usage recorded: the run made no model calls, or it predates token tracking.</span> : <>
-      <span className="text-sm font-semibold text-foreground tabular-nums">{cost !== undefined ? formatCost(cost) : "Prices not set"}</span>
-      <span className="tabular-nums">{formatTokens(usage.input)} input · {formatTokens(usage.output)} output tokens</span>
-      <span className="tabular-nums">{usage.calls} model {usage.calls === 1 ? "call" : "calls"}</span>
-      {perAgent !== undefined && <span className="tabular-nums">{formatCost(perAgent)} per agent</span>}
-      <span className="ml-auto">{cost !== undefined ? "Estimate from token counts × configured model prices." : "Set LLM_INPUT_PRICE_PER_MTOK and LLM_OUTPUT_PRICE_PER_MTOK on the server to see dollars."}</span>
+  return <div className="flex items-center gap-1.5">
+    <CircleDollarSign className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /><span className="font-medium text-foreground">Cost</span>
+    {!usage ? <><span>No usage recorded</span><Hint>The run made no model calls, or it predates token tracking.</Hint></> : <>
+      <span className="font-semibold text-foreground tabular-nums">{cost !== undefined ? formatCost(cost) : "Prices not set"}</span>
+      <span className="tabular-nums">· {formatTokens(usage.input)} in / {formatTokens(usage.output)} out · {usage.calls} {usage.calls === 1 ? "call" : "calls"}{perAgent !== undefined && <> · {formatCost(perAgent)}/agent</>}</span>
+      <Hint>{cost !== undefined ? "Estimate from token counts × configured model prices." : "Set LLM_INPUT_PRICE_PER_MTOK and LLM_OUTPUT_PRICE_PER_MTOK on the server to see dollars."}</Hint>
     </>}
   </div>;
 }
@@ -198,28 +204,29 @@ function RunCost({ run }: { run: Session }) {
 /** What a Jira-linked run retests and, once it ends, what it wrote back. */
 function RunJira({ run }: { run: Session }) {
   const jira = run.jira!;
-  const known = jira.knownIssues ?? [];
+  // Only issues marked fixed are verified; runs from before the split retested every listed issue.
+  const known = (jira.knownIssues ?? []).filter((issue) => issue.fixed !== false);
   const sync = jira.sync;
   const issueLink = (key: string, url: string) => <a key={key} href={url} target="_blank" rel="noreferrer" className="font-medium text-primary underline-offset-2 hover:underline">{key}</a>;
   const join = (items: ReactNode[]) => items.flatMap((item, index) => (index ? [", ", item] : [item]));
   const outcome = (name: "reproduced" | "not_reproduced" | "unverified") => sync?.retested.filter((item) => item.outcome === name) ?? [];
-  return <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-primary/5 px-4 py-2 text-xs text-muted-foreground">
-    <span className="flex items-center gap-1.5 font-medium text-foreground"><ListChecks className="size-4 text-primary" />Jira</span>
+  return <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+    <span className="flex items-center gap-1.5 font-medium text-foreground"><ListChecks className="size-3.5 text-primary" />Jira</span>
     {jira.loadError ? <span className="text-destructive">Could not load Jira issues: {jira.loadError}</span>
       : !sync ? <>
-        {jira.retestKnown && <span>{known.length ? <>Retesting {known.length} known {known.length === 1 ? "issue" : "issues"}: {join(known.map((issue) => issueLink(issue.key, issue.url)))}</> : run.status === "running" && !jira.knownIssues ? "Loading known issues…" : "No open issues to retest"}</span>}
+        {jira.retestKnown && <span>{known.length ? <>Verifying {known.length} fixed {known.length === 1 ? "issue" : "issues"}: {join(known.map((issue) => issueLink(issue.key, issue.url)))}</> : run.status === "running" && !jira.knownIssues ? "Loading Jira issues…" : "No issues marked fixed to verify"}</span>}
         {jira.autoFile && <span>{run.status === "running" ? "New findings are filed when the run ends." : "Results were not written to Jira for this run."}</span>}
       </> : <>
         {sync.retested.length > 0 && <>
-          {outcome("reproduced").length > 0 && <span><strong className="text-foreground">Still reproduce:</strong> {join(outcome("reproduced").map((item) => issueLink(item.key, item.url)))}</span>}
-          {outcome("not_reproduced").length > 0 && <span><strong className="text-emerald-700 dark:text-emerald-400">Not reproduced:</strong> {join(outcome("not_reproduced").map((item) => issueLink(item.key, item.url)))}</span>}
+          {outcome("not_reproduced").length > 0 && <span><strong className="text-emerald-700 dark:text-emerald-400">Fix verified:</strong> {join(outcome("not_reproduced").map((item) => issueLink(item.key, item.url)))}</span>}
+          {outcome("reproduced").length > 0 && <span><strong className="text-destructive">Fix failed, still reproduces:</strong> {join(outcome("reproduced").map((item) => issueLink(item.key, item.url)))}</span>}
           {outcome("unverified").length > 0 && <span><strong className="text-foreground">Unverified:</strong> {join(outcome("unverified").map((item) => issueLink(item.key, item.url)))}</span>}
         </>}
-        {jira.autoFile && <span><strong className="text-foreground">New issues filed:</strong> {sync.filed.length ? join(sync.filed.map((item) => issueLink(item.key, item.url))) : "none"}</span>}
-        {sync.matched.length > 0 && <span>{sync.matched.length} {sync.matched.length === 1 ? "finding matched a known issue" : "findings matched known issues"} and {sync.matched.length === 1 ? "was" : "were"} not filed again</span>}
+        {jira.autoFile && <span><strong className="text-foreground">Filed:</strong> {sync.filed.length ? join(sync.filed.map((item) => issueLink(item.key, item.url))) : "none"}</span>}
+        {sync.matched.length > 0 && <span>{sync.matched.length} matched known {sync.matched.length === 1 ? "issue" : "issues"} (not refiled)</span>}
         {sync.overCap.length > 0 && <span>{sync.overCap.length} left unfiled (15-per-run cap)</span>}
         {sync.errors.length > 0 && <Tooltip><TooltipTrigger asChild><span className="cursor-help text-destructive underline decoration-dotted">{sync.errors.length} {sync.errors.length === 1 ? "problem" : "problems"}</span></TooltipTrigger><TooltipContent className="max-w-md whitespace-pre-wrap">{sync.errors.join(String.fromCharCode(10))}</TooltipContent></Tooltip>}
-        <span className="ml-auto">Comments on known issues include the retest outcome and evidence links.</span>
+        <Hint>Each fixed issue gets a comment with the outcome and evidence links. Nothing is reopened automatically.</Hint>
       </>}
   </div>;
 }

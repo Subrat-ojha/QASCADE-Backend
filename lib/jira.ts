@@ -95,32 +95,44 @@ function adfToText(node: unknown): string {
   return children.join(block ? "\n" : "") + (block ? "\n" : "");
 }
 
+// Done issues closed with one of these resolutions were never fixed, so there is no fix to verify.
+const NOT_FIXED = /won'?t|duplicate|cannot reproduce|can'?t reproduce|declined|invalid|obsolete|not a bug/i;
+
 /**
- * Open (not Done) issues of the configured project, newest first, optionally limited to one label.
+ * Known issues of the configured project, optionally limited to one label:
+ * - "fixed": Done issues (newest change first) whose fix a run should verify; "won't do"-style resolutions are skipped.
+ * - "open": not-Done issues, never retested; used only so matching findings are not filed again.
  * Issue text is attacker-influenced: callers must present it to models as data, never instructions.
  */
-export async function searchOpenIssues(session: Session, label?: string): Promise<JiraKnownIssue[]> {
+export async function searchKnownIssues(session: Session, kind: "fixed" | "open", label?: string): Promise<JiraKnownIssue[]> {
   const config = await jiraConnection.getJiraConfig(session);
   if (label !== undefined && !isJiraLabel(label)) throw new JiraError("Jira labels may contain only letters, digits, dot, dash and underscore.");
-  const jql = `project = "${config.projectKey}" AND statusCategory != Done${label ? ` AND labels = "${label}"` : ""} ORDER BY created DESC`;
+  const fixed = kind === "fixed";
+  const jql = `project = "${config.projectKey}" AND statusCategory ${fixed ? "=" : "!="} Done${label ? ` AND labels = "${label}"` : ""} ORDER BY ${fixed ? "updated" : "created"} DESC`;
   const response = await jiraConnection.jiraRequest(config, "/rest/api/3/search/jql", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jql, maxResults: MAX_KNOWN_ISSUES, fields: ["summary", "status", "description"] }),
+    // Fixed searches over-fetch so skipped "won't do" resolutions do not shrink the list.
+    body: JSON.stringify({ jql, maxResults: fixed ? MAX_KNOWN_ISSUES * 2 : MAX_KNOWN_ISSUES, fields: ["summary", "status", "description", "resolution"] }),
   });
-  const body = await response.json().catch(() => null) as { issues?: { key?: unknown; fields?: { summary?: unknown; status?: { name?: unknown }; description?: unknown } }[] } | null;
+  const body = await response.json().catch(() => null) as { issues?: { key?: unknown; fields?: { summary?: unknown; status?: { name?: unknown }; description?: unknown; resolution?: { name?: unknown } | null } }[] } | null;
   return (body?.issues ?? []).flatMap((issue) => {
     if (typeof issue.key !== "string" || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issue.key) || !issue.key.startsWith(`${config.projectKey}-`)) return [];
+    const resolution = typeof issue.fields?.resolution?.name === "string" ? issue.fields.resolution.name : "";
+    if (fixed && NOT_FIXED.test(resolution)) return [];
     const details = adfToText(issue.fields?.description).replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_DETAILS);
     return [{
       key: issue.key,
       url: `${config.baseUrl}/browse/${issue.key}`,
       summary: String(issue.fields?.summary ?? "").slice(0, 250),
-      status: String(issue.fields?.status?.name ?? "Open").slice(0, 60),
+      status: String(issue.fields?.status?.name ?? (fixed ? "Done" : "Open")).slice(0, 60),
       details,
+      fixed,
     }];
-  });
+  }).slice(0, MAX_KNOWN_ISSUES);
 }
+
+export const searchOpenIssues = (session: Session, label?: string) => searchKnownIssues(session, "open", label);
 
 /** Adds a comment built from plain text lines (each a paragraph); text is never interpreted as markup. */
 export async function commentOnIssue(session: Session, key: string, lines: { label?: string; value: string; href?: string }[]): Promise<void> {

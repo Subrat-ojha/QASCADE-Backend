@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowUp, ArrowUpRight, ChevronDown, Globe, KeyRound, ListChecks, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ArrowUpRight, BookOpen, ChevronDown, Globe, KeyRound, ListChecks, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
-import { createRun, useSession, useWorkspace, type JiraRunRequest } from "./data";
+import { createRun, useKnowledgeList, useSession, useWorkspace, type JiraRunRequest } from "./data";
 import { relativeTime, runHref, runTitle } from "./format";
 import { AiIcon } from "./components/ui/AiIcon";
 import { Badge, StatusBadge } from "./components/ui/Badge";
@@ -21,6 +21,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { targetUrls } from "@/lib/targets";
+import { KNOWLEDGE_SECTIONS } from "@/lib/knowledge-model";
+
+const hostOf = (url: string | undefined) => { try { return url ? new URL(url).host : ""; } catch { return ""; } };
 
 type AccountFields = { username: string; password: string; loginUrl: string; notes: string };
 const emptyAccount: AccountFields = { username: "", password: "", loginUrl: "", notes: "" };
@@ -51,6 +54,11 @@ export default function Exploration() {
   const [jiraOpen, setJiraOpen] = useState(false);
   const [jira, setJira] = useState<JiraRunRequest>(noJira);
   const [jiraEnabled, setJiraEnabled] = useState(false);
+  const knowledgeList = useKnowledgeList();
+  const knowledgeBases = knowledgeList.data?.knowledge ?? [];
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [knowledgeId, setKnowledgeId] = useState("");
+  const knowledge = knowledgeBases.find((item) => item.id === knowledgeId);
   function updateJira(next: JiraRunRequest) {
     setJira(next);
     setStartError(null);
@@ -65,6 +73,8 @@ export default function Exploration() {
     if (!from || !source.session || copied.current === from) return;
     copied.current = from;
     setMessage(note?.trim() ? `${source.session.prompt}\n\nFollow-up instructions:\n${note.trim()}` : source.session.prompt);
+    // A follow-up keeps the knowledge base of the run it continues (its latest revision).
+    if (source.session.knowledge) setKnowledgeId(source.session.knowledge.id);
   }, [from, note, source.session]);
 
 
@@ -84,6 +94,8 @@ export default function Exploration() {
     setAccountOpen(false);
     setJiraEnabled(false);
     setJira(noJira);
+    setKnowledgeId("");
+    setKnowledgeOpen(false);
     router.replace("/exploration");
   }
 
@@ -147,7 +159,7 @@ export default function Exploration() {
         ? { username: account.username.trim(), password: account.password, ...(account.loginUrl.trim() && { loginUrl: account.loginUrl.trim() }), ...(account.notes.trim() && { notes: account.notes.trim() }) }
         : undefined;
       const jiraRequest = jiraOn ? { retestKnown: jira.retestKnown, autoFile: jira.autoFile, ...(jiraLabel && { label: jiraLabel }) } : undefined;
-      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest);
+      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest, knowledge?.id);
       void refresh();
       router.push(runHref(run.id));
     } catch (cause) {
@@ -251,6 +263,9 @@ export default function Exploration() {
                   <Button type="button" variant="ghost" size="sm" aria-expanded={accountOpen} aria-controls="test-account" onClick={() => setAccountOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", accountOpen && "bg-accent text-foreground")}>
                     <KeyRound />Test account{hasAccount && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="added" />}<ChevronDown className={cn("transition-transform", accountOpen && "rotate-180")} />
                   </Button>
+                  <Button type="button" variant="ghost" size="sm" aria-expanded={knowledgeOpen} aria-controls="knowledge-run" onClick={() => setKnowledgeOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", knowledgeOpen && "bg-accent text-foreground")}>
+                    <BookOpen />Knowledge{knowledge && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="attached" />}<ChevronDown className={cn("transition-transform", knowledgeOpen && "rotate-180")} />
+                  </Button>
                   {jiraProject && (
                     <Button type="button" variant="ghost" size="sm" aria-expanded={jiraOpen} aria-controls="jira-run" onClick={() => setJiraOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", jiraOpen && "bg-accent text-foreground")}>
                       <ListChecks />Jira{jiraOn && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="on" />}<ChevronDown className={cn("transition-transform", jiraOpen && "rotate-180")} />
@@ -261,6 +276,31 @@ export default function Exploration() {
                   <span className="hidden text-xs text-muted-foreground lg:inline">Ctrl ↵ to send</span>
                   <Button type="submit" size="icon" aria-label="Send testing request" disabled={!ready} className="rounded-xl">{starting ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
                 </div>
+                <Collapsible open={knowledgeOpen} onOpenChange={setKnowledgeOpen}>
+                  <CollapsibleContent>
+                    <fieldset id="knowledge-run" disabled={starting} className="space-y-3 border-t px-4 py-4">
+                      <legend className="sr-only">Knowledge base</legend>
+                      <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+                        <BookOpen className="mt-px size-4 shrink-0 text-primary" />
+                        <p>Attach your knowledge base for this application. The agents plan test cases against its requirement IDs and judge results against its business rules, workflows and roles. Behaviour it doesn&apos;t cover is reported as unspecified instead of guessed. The run keeps a copy of the current revision.</p>
+                      </div>
+                      {knowledgeList.error ? <p className="text-xs text-destructive">Could not load knowledge bases: {knowledgeList.error}</p>
+                        : !knowledgeBases.length ? <p className="text-sm text-muted-foreground">{knowledgeList.loading ? "Loading knowledge bases…" : <>No knowledge bases yet. <Link href="/knowledge" className="font-medium text-primary underline-offset-2 hover:underline">Create one</Link> with your requirements, rules and workflows.</>}</p>
+                        : <div className="grid gap-1.5 sm:max-w-md">
+                            <Label htmlFor="knowledge-select">Knowledge base</Label>
+                            <select id="knowledge-select" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" value={knowledgeId} onChange={(event) => { setKnowledgeId(event.target.value); setStartError(null); }}>
+                              <option value="">None</option>
+                              {knowledgeBases.map((item) => {
+                                const host = hostOf(item.appUrl);
+                                const matches = Boolean(host && hostOf(selectedTarget ?? targets[0]) === host);
+                                return <option key={item.id} value={item.id}>{item.name} · {item.requirementCount} requirements{matches ? " · matches this site" : ""}</option>;
+                              })}
+                            </select>
+                            {knowledge && <span className="text-xs text-muted-foreground">Revision {knowledge.revision} · {knowledge.filledSections} of {KNOWLEDGE_SECTIONS.length} sections filled. <Link href={`/knowledge?kb=${encodeURIComponent(knowledge.id)}`} className="text-primary underline-offset-2 hover:underline">Review it</Link></span>}
+                          </div>}
+                    </fieldset>
+                  </CollapsibleContent>
+                </Collapsible>
                 {jiraProject && (
                   <Collapsible open={jiraOpen} onOpenChange={setJiraOpen}>
                     <CollapsibleContent>
@@ -268,12 +308,12 @@ export default function Exploration() {
                         <legend className="sr-only">Jira</legend>
                         <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
                           <ListChecks className="mt-px size-4 shrink-0 text-primary" />
-                          <p>Optionally link this run to your Jira project <strong className="text-foreground">{jiraProject}</strong>. Choose whether to retest open issues, file new findings, or both. Settings defaults apply only after you enable Jira here.</p>
+                          <p>Optionally link this run to your Jira project <strong className="text-foreground">{jiraProject}</strong>. Choose whether to verify issues marked fixed, file new findings, or both. Open issues are never retested: findings that match one are linked instead of filed again. Settings defaults apply only after you enable Jira here.</p>
                         </div>
                         <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jiraEnabled} onCheckedChange={(checked) => { setJiraEnabled(checked === true); if (checked === true) updateJira({ ...jira, autoFile: runtime?.jira.autoFile === true }); }} /><span>Enable Jira for this run</span></label>
-                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Retest open {jiraProject} issues<span className="block text-xs text-muted-foreground">Up to 15 newest issues that are not Done.</span></span></label>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Verify fixed {jiraProject} issues<span className="block text-xs text-muted-foreground">Re-checks up to 15 most recently updated Done issues to confirm each fix holds. Issues closed as won&apos;t do or duplicate are skipped.</span></span></label>
                         <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.autoFile} onCheckedChange={(checked) => updateJira({ ...jira, autoFile: checked === true })} /><span>File new findings to Jira when the run ends<span className="block text-xs text-muted-foreground">At most 15 per run, each with steps, expected and actual result, severity and screenshot.</span></span></label>
-                        <div className="grid gap-1.5 sm:max-w-xs"><Label htmlFor="jira-label">Label <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="jira-label" placeholder="e.g. brightleaf" maxLength={64} spellCheck={false} value={jira.label ?? ""} onChange={(event) => updateJira({ ...jira, label: event.target.value })} /><span className="text-xs text-muted-foreground">Only issues with this label are retested, and new issues get it, so the next run retests them too.</span></div>
+                        <div className="grid gap-1.5 sm:max-w-xs"><Label htmlFor="jira-label">Label <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="jira-label" placeholder="e.g. brightleaf" maxLength={64} spellCheck={false} value={jira.label ?? ""} onChange={(event) => updateJira({ ...jira, label: event.target.value })} /><span className="text-xs text-muted-foreground">Only issues with this label are considered, and new issues get it, so once they are fixed a later run verifies them.</span></div>
                       </fieldset>
                     </CollapsibleContent>
                   </Collapsible>

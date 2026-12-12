@@ -228,3 +228,14 @@ create table if not exists qa_scenario_discovery_requests (
 );
 create index if not exists qa_scenario_discovery_requests_resource_idx
   on qa_scenario_discovery_requests (discovery_id, owner_id);
+
+-- Owner-written knowledge (requirements, rules, workflows) that runs snapshot as their oracle.
+create table if not exists qa_knowledge_bases (
+  id text primary key,
+  owner_id text not null,
+  revision integer not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists qa_knowledge_bases_owner_updated_idx on qa_knowledge_bases (owner_id, updated_at desc);

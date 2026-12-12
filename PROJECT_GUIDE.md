@@ -1172,8 +1172,8 @@ No lint, formatter, or `npm test` script is configured. There are two `node:test
 | Variable | Default | Meaning |
 |---|---|---|
 | `LLM_API_KEY` | — | Model provider key |
-| `LLM_BASE_URL` | OpenCode Go inference URL | Client appends `/chat/completions` |
-| `LLM_MODEL` | `glm-5.3-flash` | Model name |
+| `LLM_BASE_URL` | `https://iq.ibaseit.com/llm/v1` (IBaseIQ) | Client appends `/chat/completions` |
+| `LLM_MODEL` | `coder-fast` | Model name |
 | `LLM_VISION` | `true` | `false` disables screenshot input and `look` |
 | `DATABASE_URL` | — | Neon Postgres |
 | `DATABASE_URL_UNPOOLED` | — | Setup/migrations; not directly used by app code |
@@ -1233,7 +1233,7 @@ File: `lib/llm.ts`
 
 - `POST <LLM_BASE_URL>/chat/completions`
 - Bearer `LLM_API_KEY`
-- Header `x-opencode-session: ses_<sessionId>` — required by OpenCode Go
+- Header `x-opencode-session: ses_<sessionId>` — only sent when `LLM_BASE_URL` is an OpenCode Go host, which requires it
 - Body: `{ model, messages, tools }`
 - Retries **3 attempts** on 429/5xx, delays 2s then 4s
 - Does not retry other 4xx
@@ -1395,7 +1395,7 @@ And the invariant:
 | File parsing | `pdf-parse`, `word-extractor` |
 | Disposable email | mail.tm HTTP API |
 | LLM | OpenAI-compatible `/chat/completions` with tool calls |
-| Default model | `glm-5.3-flash` via OpenCode Go |
+| Default model | `coder-fast` via IBaseIQ (OpenCode Go still works by setting `LLM_BASE_URL`) |
 | Worker runner | `tsx` |
 | Containers | Docker + Docker Compose |
 | Optional tunnel | Cloudflare Tunnel |

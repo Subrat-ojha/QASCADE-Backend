@@ -50,7 +50,7 @@ NEON_AUTH_COOKIE_SECRET=<32+ random characters>
 RUNNER_MODE=queue
 ```
 
-Use an OpenAI-compatible endpoint and a model supporting tool calls. Image input is enabled by default; set `LLM_VISION=false` for text-only models. The client appends `/chat/completions` to `LLM_BASE_URL`. Without overrides, the provider is OpenCode Go and the model is `glm-5.3-flash`.
+Use an OpenAI-compatible endpoint and a model supporting tool calls. Image input is enabled by default; set `LLM_VISION=false` for text-only models. The client appends `/chat/completions` to `LLM_BASE_URL`. Without overrides, the provider is IBaseIQ (`https://iq.ibaseit.com/llm/v1`, office network/VPN only) and the model is `coder-fast`.
 
 Apply the schema:
 

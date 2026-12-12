@@ -15,7 +15,7 @@ import { Badge } from "./components/ui/Badge";
 type Provider = "jira" | "github" | "slack";
 type Connection = { configured: boolean; connected: boolean; recoveryRequired?: boolean; displayName?: string; connectionId?: string };
 type JiraConnection = Connection & { baseUrl?: string; email?: string; projectKey?: string; issueType?: string; autoFile?: boolean };
-type GithubConnection = Connection & { login?: string; repositories?: string[]; installationUrl?: string };
+type GithubConnection = Connection & { appConfigured?: boolean; login?: string; repositories?: string[]; installationUrl?: string; method?: "token" | "app" };
 type SlackConnection = Connection & { channelId?: string; channelName?: string; events?: ("completed" | "failed")[] };
 type Project = { key: string; name: string; issueTypes: { id: string; name: string }[] };
 type Repository = { fullName: string; private: boolean };
@@ -47,6 +47,7 @@ export default function Integrations() {
   const [projectKey, setProjectKey] = useState("");
   const [issueType, setIssueType] = useState("");
   const [autoFile, setAutoFile] = useState(false);
+  const [githubToken, setGithubToken] = useState("");
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
   const [reposLoaded, setReposLoaded] = useState(false);
@@ -66,6 +67,8 @@ export default function Integrations() {
       } else if (provider === "github") {
         const value = await request<GithubConnection>(provider);
         setGithub(value); setSelectedRepos(value.repositories ?? []); setReposLoaded(false); setRepositories([]);
+        // Nothing selected yet: show the choices right away instead of an empty state.
+        if (value.connected && !value.repositories?.length) void loadRepositories();
       } else {
         const value = await request<SlackConnection>(provider);
         setSlack(value); setChannelId(value.channelId ?? ""); setEvents(value.events ?? []);
@@ -156,21 +159,30 @@ export default function Integrations() {
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between gap-3"><CardTitle className="flex items-center gap-2"><GitBranch className="size-4" />GitHub</CardTitle>{status(github)}</div>
-        <CardDescription>Analyze pull requests using a GitHub App with access only to repositories you approve.</CardDescription>
+        <CardDescription>Analyze pull requests with your own GitHub access, limited to repositories you approve.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {!github && !errors.github && <Skeleton className="h-24" />}
         {errors.github && <p role="alert" className="text-sm text-destructive">{errors.github}</p>}
         {!github && errors.github && <Button variant="outline" onClick={() => void load("github")}><RefreshCw />Retry</Button>}
         {github && <>
-          {github.login && <p className="text-sm font-medium">@{github.login}</p>}
-          {!github.configured && <p className="text-sm text-muted-foreground">Your operator must configure a GitHub App, APP_URL and INTEGRATIONS_KEY.</p>}
+          {github.login && <p className="text-sm font-medium">@{github.login}{github.method && <span className="ml-2 text-xs font-normal text-muted-foreground">{github.method === "token" ? "via personal access token" : "via GitHub App"}</span>}</p>}
+          {!github.configured && <p className="text-sm text-muted-foreground">Ask your operator to configure INTEGRATIONS_KEY on the web server and worker.</p>}
           {github.recoveryRequired && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">The saved GitHub credentials cannot be decrypted. Reconnect GitHub or remove the unreadable local credentials. Remote revocation cannot be confirmed for an unreadable token.</p><Button variant="outline" disabled={busy.github} onClick={() => void disconnect("github")}><Unplug />Reset local GitHub connection</Button></div>}
-          {github.installationUrl && <Button variant="outline" asChild><a href={github.installationUrl} target="_blank" rel="noopener noreferrer">Install / configure GitHub App</a></Button>}
-          <div className="flex flex-wrap gap-2">{github.configured ? <Button disabled={busy.github} onClick={() => window.location.assign("/api/integrations/github/connect?returnTo=settings")}>{github.connected ? "Reconnect GitHub" : "Connect GitHub"}</Button> : <Button disabled>Connect GitHub</Button>}{github.connected && <><Button variant="outline" disabled={busy.github} onClick={() => void loadRepositories()}><RefreshCw />Load repositories</Button><Button variant="outline" disabled={busy.github} onClick={() => void disconnect("github")}><Unplug />Disconnect GitHub</Button></>}</div>
+          {github.configured && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void act("github", async () => {
+            await request("github", "/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: githubToken }) });
+            setGithubToken(""); await load("github"); toast.success("GitHub connected. Tick the repositories QASCADE may analyze, then save.");
+          }); }}>
+            <Label htmlFor="github-token">Personal access token (fine-grained)</Label>
+            <Input id="github-token" type="password" autoComplete="new-password" placeholder={github.method === "token" ? "Paste a new token to replace the saved one" : "github_pat_…"} value={githubToken} onChange={(event) => setGithubToken(event.target.value)} />
+            <p className="text-xs text-muted-foreground">Create one in GitHub under <a className="underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Settings → Developer settings → Fine-grained tokens</a>. Choose only the repositories to analyze and give <strong>read-only</strong> access to Contents, Pull requests and Deployments. Write-only here: the token is encrypted, never shown again and never given to testing agents.</p>
+            <Button disabled={busy.github || !githubToken.trim()}>{github.method === "token" ? "Replace token" : "Verify and connect"}</Button>
+          </form>}
+          {github.appConfigured && <div className="flex flex-wrap items-center gap-2 border-t pt-4"><span className="text-xs text-muted-foreground">Or use your organization&apos;s GitHub App:</span>{github.installationUrl && <Button size="sm" variant="outline" asChild><a href={github.installationUrl} target="_blank" rel="noopener noreferrer">Install / configure GitHub App</a></Button>}<Button size="sm" variant="outline" disabled={busy.github} onClick={() => window.location.assign("/api/integrations/github/connect?returnTo=settings")}>{github.method === "app" ? "Reconnect with GitHub App" : "Connect with GitHub App"}</Button></div>}
+          {github.connected && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy.github} onClick={() => void loadRepositories()}><RefreshCw />Load repositories</Button><Button variant="outline" disabled={busy.github} onClick={() => void disconnect("github")}><Unplug />Disconnect GitHub</Button></div>}
           {github.connected && <>
             <p className="text-sm text-muted-foreground">{selectedRepos.length} repositories selected. QASCADE only analyzes selected repositories. Private source snippets are sent to your configured model provider.</p>
-            {reposLoaded && <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Allowed repositories</legend>{repositories.length === 0 && <p className="text-sm text-muted-foreground">No repositories available. Install the App on the repositories you need, then reload.</p>}{repositories.map((item) => <label key={item.fullName} className="flex items-center gap-2 text-sm"><Checkbox checked={selectedRepos.includes(item.fullName)} onCheckedChange={(checked) => setSelectedRepos((previous) => checked === true ? [...previous, item.fullName] : previous.filter((name) => name !== item.fullName))} />{item.fullName}{item.private && <span className="text-xs text-muted-foreground">Private</span>}</label>)}{unavailableRepos.map((name) => <label key={name} className="flex items-center gap-2 text-sm"><Checkbox checked onCheckedChange={(checked) => { if (checked !== true) setSelectedRepos((previous) => previous.filter((item) => item !== name)); }} />{name}<span className="text-xs text-destructive">Unavailable — uncheck to remove</span></label>)}<Button className="mt-2" disabled={busy.github} onClick={() => void act("github", async () => { await request("github", "", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repositories: selectedRepos }) }); await load("github"); toast.success("Repository access saved."); })}>Save repository access</Button></fieldset>}
+            {reposLoaded && <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Allowed repositories</legend>{repositories.length === 0 && <p className="text-sm text-muted-foreground">{github.method === "token" ? "No repositories available. Give the token access to the repositories you need in GitHub, then reload." : "No repositories available. Install the App on the repositories you need, then reload."}</p>}{repositories.map((item) => <label key={item.fullName} className="flex items-center gap-2 text-sm"><Checkbox checked={selectedRepos.includes(item.fullName)} onCheckedChange={(checked) => setSelectedRepos((previous) => checked === true ? [...previous, item.fullName] : previous.filter((name) => name !== item.fullName))} />{item.fullName}{item.private && <span className="text-xs text-muted-foreground">Private</span>}</label>)}{unavailableRepos.map((name) => <label key={name} className="flex items-center gap-2 text-sm"><Checkbox checked onCheckedChange={(checked) => { if (checked !== true) setSelectedRepos((previous) => previous.filter((item) => item !== name)); }} />{name}<span className="text-xs text-destructive">Unavailable — uncheck to remove</span></label>)}<Button className="mt-2" disabled={busy.github} onClick={() => void act("github", async () => { await request("github", "", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repositories: selectedRepos }) }); await load("github"); toast.success("Repository access saved."); })}>Save repository access</Button></fieldset>}
           </>}
         </>}
       </CardContent>

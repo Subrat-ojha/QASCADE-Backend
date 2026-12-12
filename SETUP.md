@@ -152,12 +152,13 @@ The schema is `db/schema.sql`; it creates sessions, queue jobs and optional inte
 1. Generate a dedicated `INTEGRATIONS_KEY` (at least 32 characters) and set the same value on the web server and every worker. Keep it stable and back it up securely: changing it requires reconnecting integrations. Set `APP_URL` to the public HTTPS application origin (localhost HTTP is allowed for development).
 2. Apply `npm run db:migrate`, restart web and worker processes, then open **Settings → Integrations**. Connections belong to the signed-in user; tokens are encrypted at rest, never returned to the browser or sent to the model. There is no shared-credential fallback.
 3. **Jira Cloud:** enter your `https://<team>.atlassian.net` site, account email and Atlassian API token. Verify credentials, choose an accessible project and issue type, and save. Enable Jira in a run's composer to retest known issues or file findings. Automatic filing is a saved default, not permission to enable Jira on every run. Queued Jira-linked runs keep their connection and project/type selection. Disconnect removes the local token; revoke the API token in Atlassian to invalidate it globally. Legacy server `JIRA_*` variables are no longer used.
-4. **GitHub:** register a **GitHub App**, set its user authorization callback to `<APP_URL>/api/integrations/github/callback`, and set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_APP_SLUG`. Enable expiring user access tokens. Grant read-only repository permissions for Contents, Pull requests and Deployments (Metadata is mandatory); do not grant write access. Install the App on only the approved repositories. Connect your account from Settings, load the App-accessible repositories, select those QASCADE may analyze, then save. Existing broad-scope OAuth App connections must reconnect; they are never reused. Disconnect revokes the current user access token and removes local credentials, without revoking another QASCADE user's token for the same GitHub account. A provider/network failure keeps the connection for a retry; an already-invalid token or unreadable local ciphertext can still be removed with a warning.
-5. **Slack:** create a Slack app with redirect URL `<APP_URL>/api/integrations/slack/callback` and bot scopes `chat:write`, `channels:read`, `groups:read`. **Disable Slack token rotation** before connecting; expiring/rotating grants are rejected rather than saved and then allowed to fail. Set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`. Connect from Settings, invite the bot to the destination channel, load channels and save your channel/event selection. Completed runs can include findings and do not imply all checks passed; failed notifications mean run errors, not individual failed cases. Stopped runs send nothing, and choosing no events pauses delivery. Disconnect attempts provider revocation and removes local credentials even if remote revocation fails; a warning explains any remaining provider action.
+4. **GitHub (personal token, no operator setup):** each user creates a GitHub **fine-grained personal access token** limited to the repositories QASCADE may analyze, with **read-only** Contents, Pull requests and Deployments (Metadata is added automatically), and pastes it under **Settings → Integrations → GitHub**. QASCADE verifies the account, lists only the repositories that token can read, and stores it encrypted with `INTEGRATIONS_KEY`. Classic tokens (`ghp_`) are refused because they cannot be limited to read-only access. Disconnect removes the local copy; the user deletes the token in GitHub to revoke it everywhere. Only `INTEGRATIONS_KEY` is required for this method.
+5. **GitHub (optional shared GitHub App):** register a **GitHub App**, set its user authorization callback to `<APP_URL>/api/integrations/github/callback`, and set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_APP_SLUG`. Enable expiring user access tokens. Grant read-only repository permissions for Contents, Pull requests and Deployments (Metadata is mandatory); do not grant write access. Install the App on only the approved repositories. Connect your account from Settings, load the App-accessible repositories, select those QASCADE may analyze, then save. Existing broad-scope OAuth App connections must reconnect; they are never reused. Disconnect revokes the current user access token and removes local credentials, without revoking another QASCADE user's token for the same GitHub account. A provider/network failure keeps the connection for a retry; an already-invalid token or unreadable local ciphertext can still be removed with a warning.
+6. **Slack:** create a Slack app with redirect URL `<APP_URL>/api/integrations/slack/callback` and bot scopes `chat:write`, `channels:read`, `groups:read`. **Disable Slack token rotation** before connecting; expiring/rotating grants are rejected rather than saved and then allowed to fail. Set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`. Connect from Settings, invite the bot to the destination channel, load channels and save your channel/event selection. Completed runs can include findings and do not imply all checks passed; failed notifications mean run errors, not individual failed cases. Stopped runs send nothing, and choosing no events pauses delivery. Disconnect attempts provider revocation and removes local credentials even if remote revocation fails; a warning explains any remaining provider action.
 
 Slack notifications use the connection, channel and event policy captured when a run starts. Later settings edits, disconnecting or reconnecting cannot redirect or silently change an existing run's destination/policy; reconnecting also prevents queued runs from using replacement credentials. A delivery is attempted at most once per run/connection/event; ambiguous network failures are recorded, not retried into duplicate messages. Delivery failures do not change the run's test result. Delivery claims are retained in `qa_integration_notifications`; secrets never enter run payloads or notification error records.
 
-Provider app credentials and the encryption key are deployment configuration. Individual Jira tokens, GitHub authorizations and Slack workspace authorizations are personal settings, not environment variables. If a provider app is unconfigured, its card explains what the operator must configure.
+Provider app credentials and the encryption key are deployment configuration. Individual Jira tokens, GitHub authorizations and Slack workspace authorizations are personal settings, not environment variables. If a provider app is unconfigured, its card explains what the operator must configure. GitHub needs no provider app: users can connect with their own read-only fine-grained token.
 
 **Upgrading from the legacy GitHub OAuth connection:** reconnecting does not revoke the former broad-scope OAuth grant. Each affected user should first revoke the old QASCADE OAuth App under GitHub **Settings → Applications → Authorized OAuth Apps**. After taking any required backup and confirming that no remaining deployment uses the legacy tables, the operator can deliberately remove the obsolete encrypted rows with `drop table if exists qa_github_oauth_states; drop table if exists qa_github_connections;`. This cleanup is intentionally not run automatically by `db/schema.sql`.
 
@@ -197,6 +198,13 @@ Suite, schedule, CI-token, Scenario Discovery and Change Impact mutations accept
 8. Rediscover a scoped area to propose changes without replacing old reviewed assertions. A previously observed candidate missed by a partial crawl is not deleted.
 
 Discovery shares normal run quotas, queue heartbeat/cancellation and artifact ownership checks. Browser/model budgets bound work; provider-reported token usage is retained. This is browser exploration and candidate authoring—not production-user recording, deterministic replay, instrumented code coverage, autonomous assertion healing or visual-baseline comparison.
+
+### Knowledge bases
+
+1. Re-run `npm run db:migrate` (it adds `qa_knowledge_bases`), then restart the web app and worker.
+2. Open **Knowledge** and create one knowledge base per application. Fill in the **Requirements** register (ID, requirement, source, draft/approved, priority) and the sections: application map, workflows, business rules, roles and permissions, test data, open questions and testing notes. **Import folder** or **Import files** reads an existing Markdown knowledge folder: `application-map.md`, `workflow-map.md`, `business-rules.md`, `role-permission-matrix.md`, `test-data.md`, `qa-strategy.md` and a `requirements.md` table (`| ID | Requirement | Source | Status | Priority |`, plus its "Open questions" heading). Other Markdown files go to testing notes; `governance-and-evidence.md` is skipped because QASCADE enforces evidence itself. Review the result, then save.
+3. In **QASCADE AI**, open **Knowledge** under the request and choose the knowledge base. The run keeps a copy of that revision. Discovery uses it to name in-scope journeys, the planner names cases after requirement IDs (`[REQ-001] …`), and workers judge results against its rules. Behaviour it does not cover is recorded as "not specified in the knowledge base" rather than reported as a defect.
+4. Keep it under 24,000 characters (the editor shows the size) and never store passwords or tokens in it: it is sent to the model. Saving refuses obvious tokens; use the run's **Test account** panel for credentials.
 
 ---
 
@@ -345,8 +353,8 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_API_KEY` | required | Provider key |
-| `LLM_BASE_URL` | OpenCode Go | OpenAI-compatible base URL |
-| `LLM_MODEL` | provider-specific | Model supporting tools |
+| `LLM_BASE_URL` | `https://iq.ibaseit.com/llm/v1` (IBaseIQ) | OpenAI-compatible base URL |
+| `LLM_MODEL` | `coder-fast` | Model supporting tools (`coder-deep` reasons first and is slower) |
 | `LLM_INPUT_PRICE_PER_MTOK` | unset | Optional. US dollars per million input tokens, for the dashboard's cost estimate |
 | `LLM_OUTPUT_PRICE_PER_MTOK` | unset | Optional. US dollars per million output tokens, for the dashboard's cost estimate |
 | `LLM_VISION` | `true` | Screenshot input |
@@ -369,14 +377,14 @@ A failed case without a reported bug is shown with an explicit “no focused bug
 | `HEADLESS` | `true` | `false` shows the worker browser |
 | `INTEGRATIONS_KEY` | required for personal integrations | Dedicated 32+ character secret; shared by web and workers |
 | `APP_URL` | empty | Public origin for provider callbacks and evidence links |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG` | empty | Read-only GitHub App |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG` | empty | Optional read-only GitHub App; users can connect with their own fine-grained token without it |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | empty | Slack OAuth application |
 
 **Jira.** Connect your Jira Cloud account under **Settings → Integrations**. Each finding's detail page shows **Create Jira issue** when your connection is available. It files the title, description, steps, expected/actual result and provenance, attaches the saved screenshot, and labels the issue `qascade` and `qascade-severity-<level>`. A finding can be filed once; afterwards the button links to the issue. Issues are created using your personal Jira connection, never deployment-wide credentials.
 
 **Jira-linked runs.** When you have connected Jira, the New test run composer shows a **Jira** panel:
 
-- **Retest open issues** loads up to 15 open issues from the project, optionally only those with a label. A dedicated worker retests each one, and when the run ends QASCADE comments the outcome on every issue (reproduced, not reproduced, or unverified), with links to the evidence.
+- **Verify fixed issues** loads up to 15 of the most recently updated issues marked Done, optionally only those with a label. Issues resolved as Won't Do, Duplicate, Cannot Reproduce and similar are skipped. A dedicated worker re-checks each fix, and when the run ends QASCADE comments the outcome on each issue (fix verified, fix not verified because the defect still reproduces, or could not be verified), with links to the evidence. Open issues are never retested; they are only used so that a finding matching an open issue is linked to it instead of filed again.
 - **File new findings** creates an issue for each finding that doesn't match a known issue, adding the label you chose. At most 15 are filed per run.
 - The results appear on the run page once the run ends. Nothing is closed or transitioned in Jira. A person decides that from the comments.
 
@@ -449,7 +457,7 @@ Agents cloning this repo should follow this order:
 - [ ] Neon Auth has the public origin as a trusted domain.
 - [ ] You have a backup plan for the `qa-data` volume and Neon.
 - [ ] Per-user quotas are appropriate.
-- [ ] `INTEGRATIONS_KEY` is dedicated, stable, backed up securely and identical on web/worker; each user's Jira token is limited to the intended project, the GitHub App is read-only, and Slack token rotation is disabled.
+- [ ] `INTEGRATIONS_KEY` is dedicated, stable, backed up securely and identical on web/worker; each user's Jira token is limited to the intended project, each GitHub token or the GitHub App is read-only, and Slack token rotation is disabled.
 
 ## 13. Public deployment
 

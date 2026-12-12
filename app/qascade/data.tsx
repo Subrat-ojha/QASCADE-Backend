@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { FindingSummary, JiraIssueLink, RunCredentials, RunOptions, RuntimeInfo, Session, SessionSummary } from "@/lib/types";
+import type { KnowledgeBase, KnowledgeSummary } from "@/lib/knowledge-model";
 import type { GithubConnection, GithubPull, GithubRepository, ImpactDetail, ImpactSummary } from "@/lib/impact-types";
 import type { SuiteDetail, SuiteExecution, SuiteSummary } from "@/lib/suite-types";
 
@@ -110,17 +111,18 @@ export function useFindings() {
 
 export type JiraRunRequest = { retestKnown: boolean; autoFile: boolean; label?: string };
 
-export function createRun(prompt: string, options?: RunOptions, files: File[] = [], credentials?: RunCredentials, jira?: JiraRunRequest) {
+export function createRun(prompt: string, options?: RunOptions, files: File[] = [], credentials?: RunCredentials, jira?: JiraRunRequest, knowledgeBaseId?: string) {
   if (files.length) {
     const form = new FormData();
     form.set("prompt", prompt);
     if (options) form.set("options", JSON.stringify(options));
     if (credentials) form.set("credentials", JSON.stringify(credentials));
     if (jira) form.set("jira", JSON.stringify(jira));
+    if (knowledgeBaseId) form.set("knowledgeBaseId", knowledgeBaseId);
     for (const file of files) form.append("fixtures", file, file.name);
     return requestJson<{ id: string }>("/api/sessions", { method: "POST", body: form });
   }
-  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options, credentials, jira }) });
+  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options, credentials, jira, ...(knowledgeBaseId && { knowledgeBaseId }) }) });
 }
 
 /** Sends an instruction to the running agents; workerId targets one worker, otherwise all of them. */
@@ -162,6 +164,14 @@ export function useImpact(id: string | null) {
 }
 
 const suitesInterval = () => 15000;
+const noPolling = () => null;
+export function useKnowledgeList() {
+  return useResource<{ knowledge: KnowledgeSummary[] }>("/api/knowledge", noPolling);
+}
+export function useKnowledgeBase(id: string | null) {
+  return useResource<{ knowledge: KnowledgeBase }>(id ? `/api/knowledge/${encodeURIComponent(id)}` : null, noPolling);
+}
+
 export function useRegressionSuites() {
   return useResource<{ suites: SuiteSummary[] }>("/api/regression-suites", suitesInterval);
 }

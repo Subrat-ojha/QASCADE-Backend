@@ -398,11 +398,11 @@ File: `lib/agent.ts`.
 
 File: `lib/llm.ts`.
 
-- `POST ${LLM_BASE_URL}/chat/completions` (default OpenCode Go inference URL).
+- `POST ${LLM_BASE_URL}/chat/completions` (default IBaseIQ `https://iq.ibaseit.com/llm/v1`, office network/VPN only).
 - Bearer `LLM_API_KEY`.
-- Header `x-opencode-session: ses_<sessionId>` (required by OpenCode Go).
+- Header `x-opencode-session: ses_<sessionId>` (only sent when `LLM_BASE_URL` is an OpenCode Go host, which requires it).
 - Body: `{ model, messages, tools }`.
-- Model defaults to `glm-5.3-flash`.
+- Model defaults to `coder-fast`. An empty `tools` list is omitted from the request.
 - Three attempts total on 429/5xx with 2 s and 4 s delays; other 4xx fail immediately.
 - No streaming, no temperature/max-token overrides.
 - `content` is `unknown` to support multimodal image messages.
@@ -756,8 +756,8 @@ environment variables. `.env*` is gitignored except `.env.example`. Docker Compo
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_API_KEY` | — | Model provider key (required) |
-| `LLM_BASE_URL` | OpenCode Go URL | Client appends `/chat/completions` |
-| `LLM_MODEL` | `glm-5.3-flash` | Model name |
+| `LLM_BASE_URL` | `https://iq.ibaseit.com/llm/v1` (IBaseIQ) | Client appends `/chat/completions` |
+| `LLM_MODEL` | `coder-fast` | Model name |
 | `LLM_VISION` | `true` | `false` disables screenshots/`look` |
 | `DATABASE_URL` | — | Neon Postgres |
 | `DATABASE_URL_UNPOOLED` | — | Setup/migrations; not used by app code |

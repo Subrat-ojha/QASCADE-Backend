@@ -2,7 +2,8 @@ import type { TokenUsage } from "./types";
 
 export type GithubRepository = { fullName: string; private: boolean; defaultBranch: string };
 export type GithubPull = { number: number; title: string; url: string; headSha: string; baseSha: string };
-export type GithubConnection = { configured: boolean; connected: boolean; recoveryRequired?: boolean; connectionId?: string; login?: string; repositories?: string[]; installationUrl?: string };
+/** `configured`: a user can connect (personal token); `appConfigured`: the operator's GitHub App is also available. */
+export type GithubConnection = { configured: boolean; appConfigured?: boolean; connected: boolean; recoveryRequired?: boolean; connectionId?: string; login?: string; repositories?: string[]; installationUrl?: string; method?: "token" | "app" };
 export type ChangedFile = { path: string; previousPath?: string; status: string; patch?: string; additions: number; deletions: number };
 export type RepositorySource = { path: string; content: string; revision: "base" | "head" };
 export type PullSnapshot = GithubPull & {

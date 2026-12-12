@@ -1,3 +1,4 @@
+import type { RunKnowledge } from "./knowledge-model";
 import type { DiscoveryConfig } from "./scenario-types";
 
 export type Severity = "critical" | "high" | "medium" | "low";
@@ -105,7 +106,8 @@ export type RuntimeInfo = {
 export type JiraIssueLink = { key: string; url: string };
 
 /** An open Jira issue loaded at run start. Its text is attacker-influenced data, never instructions. */
-export type JiraKnownIssue = { key: string; url: string; summary: string; status: string; details: string };
+/** `fixed`: the issue is Done and the run verifies its fix; false means open (matched, never retested). Absent on runs from before this split, which retested every listed issue. */
+export type JiraKnownIssue = { key: string; url: string; summary: string; status: string; details: string; fixed?: boolean };
 
 export type JiraRetestOutcome = "reproduced" | "not_reproduced" | "unverified";
 
@@ -187,6 +189,8 @@ export type Session = {
   usage?: TokenUsage;
   /** Jira retest and write-back settings and results for a top-level run. */
   jira?: JiraRunConfig;
+  /** Frozen copy of the knowledge base the owner attached; the planner and workers use it as the oracle. */
+  knowledge?: RunKnowledge;
   /** Owner connection and destination snapshot; later edits never redirect an existing run. */
   slackConnectionId?: string;
   slackConnectionRevision?: string;

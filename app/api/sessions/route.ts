@@ -28,6 +28,7 @@ export async function POST(request: Request) {
   let suppliedOptions: unknown;
   let suppliedCredentials: unknown;
   let suppliedJira: unknown;
+  let suppliedKnowledge: unknown;
   const fixtures: FixtureUpload[] = [];
 
   if (contentType.includes("multipart/form-data")) {
@@ -50,6 +51,8 @@ export async function POST(request: Request) {
       try { suppliedJira = JSON.parse(rawJira); }
       catch { return fail("Jira options must be valid JSON."); }
     }
+    const rawKnowledge = form.get("knowledgeBaseId");
+    if (typeof rawKnowledge === "string" && rawKnowledge.trim()) suppliedKnowledge = rawKnowledge.trim();
     for (const [key, value] of form.entries()) {
       if (key !== "fixtures" || !(value instanceof File)) continue;
       if (fixtures.length >= MAX_FIXTURES) return fail(`At most ${MAX_FIXTURES} fixture files can be attached.`);
@@ -68,10 +71,11 @@ export async function POST(request: Request) {
     suppliedOptions = record.options;
     suppliedCredentials = record.credentials;
     suppliedJira = record.jira;
+    suppliedKnowledge = record.knowledgeBaseId;
   }
 
   try {
-    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, jira: suppliedJira, fixtures });
+    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, jira: suppliedJira, knowledgeBaseId: suppliedKnowledge, fixtures });
     return Response.json({ id: session.id });
   } catch (error) {
     if (error instanceof RunRequestError) return fail(error.message, error.status);
