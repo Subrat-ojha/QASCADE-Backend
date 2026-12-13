@@ -50,15 +50,6 @@ export function Segmented<T extends string>({ value, onChange, options, size = "
   );
 }
 
-export function ProgressBar({ value, tone = "brand", className }: { value: number; tone?: "brand" | "ai" | "green" | "red" | "amber"; className?: string }) {
-  const colors = { brand: "bg-primary", ai: "bg-ai", green: "bg-emerald-500", red: "bg-red-500", amber: "bg-amber-500" };
-  return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}>
-      <div className={cn("h-full rounded-full transition-[width] duration-500", colors[tone])} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
-    </div>
-  );
-}
-
 export function EmptyState({ icon: Icon, title, body, action }: { icon: LucideIcon; title: string; body?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">

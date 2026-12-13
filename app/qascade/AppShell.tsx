@@ -12,7 +12,7 @@ import { useWorkspace } from "./data";
 import { useAppearance } from "./appearance";
 import { useAuth } from "./auth";
 import { findingKey, relativeTime, runHref, runTitle } from "./format";
-import { LogoMark } from "./components/ui/Logo";
+import { LogoMark, LogoWordmark } from "./components/ui/Logo";
 import { StatusBadge } from "./components/ui/Badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -135,8 +135,8 @@ function AppSidebar({ onHelp }: { onHelp: () => void }) {
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
               <Link href="/overview" aria-label="QASCADE overview">
-                <span className="flex size-8 shrink-0 items-center justify-center"><LogoMark className="size-8" /></span>
-                <span className="grid flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden"><span className="truncate font-semibold">Qascade</span><span className="truncate text-xs text-muted-foreground">Autonomous QA</span></span>
+                <span className="hidden size-8 shrink-0 items-center justify-center group-data-[collapsible=icon]:flex"><LogoMark className="size-8" /></span>
+                <LogoWordmark className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden" />
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

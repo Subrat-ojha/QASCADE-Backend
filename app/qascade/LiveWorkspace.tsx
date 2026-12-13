@@ -11,9 +11,10 @@ import type { Session } from "@/lib/types";
 import RunMedia from "./RunMedia";
 import SessionLog from "./SessionLog";
 import GuidanceBox from "./GuidanceBox";
-import { AiIcon } from "./components/ui/AiIcon";
+import { LogoMark } from "./components/ui/Logo";
 import { SeverityBadge, StatusBadge } from "./components/ui/Badge";
-import { EmptyState, ProgressBar } from "./components/ui/Primitives";
+import { EmptyState } from "./components/ui/Primitives";
+import { CaseProgressStrip } from "@/components/ui/case-progress-strip";
 import { ErrorState, LoadingState } from "./components/ui/Feedback";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -91,14 +92,14 @@ export default function LiveWorkspace() {
   return <div className="flex h-full min-h-0 flex-col">
     <div className="relative z-10 flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-2.5">
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-ai/10"><AiIcon className={cn("size-4.5", run.status === "running" && "ai-live")} /></span>
+        <span className="flex size-9 shrink-0 items-center justify-center"><LogoMark className="size-9" /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2"><h1 className="max-w-[260px] truncate text-sm font-semibold">{runTitle(run.prompt)}</h1><StatusBadge status={run.status} /></div>
           <Tooltip><TooltipTrigger asChild><p className="w-fit text-xs text-muted-foreground">{workers ? `${activeCount} active · ${workers.length} planned ${workers.length === 1 ? "agent" : "agents"}` : "Recorded session"}</p></TooltipTrigger><TooltipContent>The planner chooses the number of agents from the brief; it is not a fixed count.</TooltipContent></Tooltip>
         </div>
       </div>
       <div className="flex min-w-[180px] max-w-sm flex-1 items-center gap-3">
-        {counts ? <><ProgressBar value={counts.total ? resolved / counts.total * 100 : 0} tone="ai" className="h-2 flex-1" /><span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{resolved}/{counts.total} cases resolved</span></> : <span className="text-xs text-muted-foreground">Legacy case tracking unknown</span>}
+        {counts ? <><CaseProgressStrip cases={workers ? workers.flatMap((item) => item.testCases) : run.testCases ?? []} /><span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{resolved}/{counts.total} cases resolved</span></> : <span className="text-xs text-muted-foreground">Legacy case tracking unknown</span>}
       </div>
       <div className="ml-auto flex items-center gap-2">
         <Button variant="outline" size="sm" asChild><Link href={`/exploration?from=${encodeURIComponent(run.id)}`}><RotateCcw />Reuse brief</Link></Button>

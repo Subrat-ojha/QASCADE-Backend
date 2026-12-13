@@ -1,9 +1,12 @@
+import { cn } from "cn";
+
 export function LogoMark({ className = "size-7" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#1B2A48" />
-      <path d="M8 10h11M8 16h16M8 22h8" stroke="#7D8CFF" strokeWidth="3" strokeLinecap="round" />
-      <circle cx="22.5" cy="22" r="3" fill="#A78BFA" />
-    </svg>
-  );
+  return <svg viewBox="0 0 240 160" aria-hidden="true" className={cn("inline-block shrink-0 text-[#0b2864] dark:text-[#bdd5ff]", className)}><use href="/qascade-mark.svg#qascade-mark" /></svg>;
+}
+
+export function LogoWordmark({ className }: { className?: string }) {
+  return <span className={cn("inline-flex items-center gap-2", className)} role="img" aria-label="Qascade">
+    <LogoMark className="h-9 w-12" />
+    <span aria-hidden="true" className="text-2xl font-semibold tracking-[-0.04em] text-[#0b2864] dark:text-[#bdd5ff]">Qascade</span>
+  </span>;
 }

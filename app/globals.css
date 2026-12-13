@@ -7,6 +7,8 @@
 
 @layer base {
   html, body { height: 100%; }
+  html { color-scheme: light; }
+  .dark { color-scheme: dark; }
   body { background: var(--background); color: var(--foreground); font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; font-feature-settings: 'cv11', 'ss01'; }
   *, ::before, ::after { border-color: var(--border); }
   ::selection { background: rgb(var(--c-brand-200)); color: rgb(var(--c-ink-900)); }
@@ -48,13 +50,6 @@
   .tip:hover::after, .tip:focus-visible::after { content: attr(data-tip); @apply pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs text-background; }
   .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   .scroll-dark { scrollbar-width: thin; scrollbar-color: rgb(var(--c-navy-700)) transparent; }
-  .ai-mark { display: inline-block; flex-shrink: 0; }
-  .ai-mark rect { fill: var(--ai-dot); transform-box: fill-box; transform-origin: center; }
-  .dark .ai-mark rect { fill: var(--ai-dot-dark); }
-  .ai-mark.ai-live rect { animation: dot-grid 1.2s ease-in-out infinite; }
-  .bg-ai-600 .ai-mark rect, .bg-brand-600 .ai-mark rect, .bg-navy-900 .ai-mark rect, .bg-ink-900 .ai-mark rect { fill: #fff; }
-  .dark .bg-ink-900 .ai-mark rect { fill: rgb(var(--c-ai-600)); }
-  .glass-dark .ai-mark rect { fill: var(--ai-dot-dark); }
 }
 
 .skip-link { position: fixed; z-index: 100; top: -80px; left: 16px; border-radius: 8px; padding: 10px 16px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--q-shadow-pop); }
@@ -68,7 +63,7 @@
 }
 
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes dot-grid { 0%, 100% { opacity: .4; transform: scale(.9); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes replay-cell-blink { 0%, 100% { opacity: .15; } 50% { opacity: .8; } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

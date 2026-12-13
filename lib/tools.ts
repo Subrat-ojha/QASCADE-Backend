@@ -272,6 +272,8 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       if (status === "failed" && (!bugIds || bugIds.length === 0)) {
         throw new Error("A failed case needs at least one confirmed finding. Call begin_reproduction, redo only the failing steps, call report_bug while the failure is visible, then record this case as failed with the returned bug_ids. If the discrepancy is not a defect, record it as blocked or not_applicable with evidence.");
       }
+      if (status === "running") delete test.completedAt;
+      else if (test.status !== status || test.completedAt === undefined) test.completedAt = Date.now();
       test.status = status;
       test.notes = notes;
       if (bugIds !== undefined) test.bugIds = bugIds;
