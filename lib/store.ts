@@ -73,6 +73,7 @@ function blockTests(tests: Session["testCases"], reason: string) {
   for (const test of tests ?? []) {
     if (test.status !== "pending" && test.status !== "running") continue;
     test.status = "blocked";
+    test.completedAt = Date.now();
     test.notes = test.notes ? `${test.notes}\n${reason}` : reason;
   }
 }

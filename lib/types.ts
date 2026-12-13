@@ -27,6 +27,8 @@ export type TestCase = {
   id: string;
   title: string;
   status: "pending" | "running" | "passed" | "failed" | "blocked" | "not_applicable";
+  /** Unix milliseconds when the current terminal outcome was established. */
+  completedAt?: number;
   notes?: string;
   bugIds?: number[];
 };

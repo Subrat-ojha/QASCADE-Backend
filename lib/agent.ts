@@ -56,6 +56,7 @@ function blockUnfinished(tests: TestCase[] | undefined, reason: string) {
   for (const test of tests ?? []) {
     if (!unfinished(test)) continue;
     test.status = "blocked";
+    test.completedAt = Date.now();
     test.notes = test.notes ? `${test.notes}\n${reason}` : reason;
   }
 }

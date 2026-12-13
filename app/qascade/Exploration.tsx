@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowUp, ArrowUpRight, BookOpen, ChevronDown, Globe, KeyRound, ListChecks, Loader2, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, BookOpen, ChevronDown, Globe, KeyRound, ListChecks, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
 import { createRun, useKnowledgeList, useSession, useWorkspace, type JiraRunRequest } from "./data";
 import { relativeTime, runHref, runTitle } from "./format";
-import { AiIcon } from "./components/ui/AiIcon";
+import { LogoMark } from "./components/ui/Logo";
 import { Badge, StatusBadge } from "./components/ui/Badge";
 import { ErrorState } from "./components/ui/Feedback";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { SendButton } from "@/components/ui/xevrion-send-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { targetUrls } from "@/lib/targets";
 import { KNOWLEDGE_SECTIONS } from "@/lib/knowledge-model";
@@ -47,6 +48,7 @@ export default function Exploration() {
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
   const [askForTarget, setAskForTarget] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [sent, setSent] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -86,6 +88,7 @@ export default function Exploration() {
   function newTest() {
     copied.current = null;
     setMessage("");
+    setSent(false);
     setSelectedTarget(null);
     setAskForTarget(false);
     setStartError(null);
@@ -160,6 +163,7 @@ export default function Exploration() {
         : undefined;
       const jiraRequest = jiraOn ? { retestKnown: jira.retestKnown, autoFile: jira.autoFile, ...(jiraLabel && { label: jiraLabel }) } : undefined;
       const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest, knowledge?.id);
+      setSent(true);
       void refresh();
       router.push(runHref(run.id));
     } catch (cause) {
@@ -174,7 +178,7 @@ export default function Exploration() {
     <div className="flex h-full min-h-0 overflow-hidden">
       <aside className="hidden w-[260px] shrink-0 flex-col border-r bg-muted/30 md:flex">
         <div className="p-3">
-          <Button onClick={newTest} className="w-full"><MessageSquarePlus />New test run</Button>
+          <Button onClick={newTest} disabled={starting} className="w-full"><MessageSquarePlus />New test run</Button>
         </div>
         <div className="px-4 pt-2 pb-1.5 text-xs font-medium text-muted-foreground">Recent test runs</div>
         <ScrollArea className="min-h-0 flex-1">
@@ -198,13 +202,9 @@ export default function Exploration() {
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[860px] flex-1 flex-col items-center justify-center px-4 py-10 sm:px-8">
-            <div className="mb-5 flex size-14 items-center justify-center rounded-2xl border bg-gradient-to-b from-primary/10 to-primary/5 shadow-xs"><AiIcon className="size-8" /></div>
+            <div className="mb-5" role="img" aria-label="Qascade"><LogoMark className="h-14 w-20" /></div>
             <h1 className="text-center text-3xl font-semibold tracking-tight">What should we test?</h1>
-            <p className="mt-2 max-w-xl text-center text-sm leading-relaxed text-muted-foreground">Describe the flows to check and include the site URL. QASCADE plans the work, runs AI agents in real browsers and reports what it finds.</p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <Badge tone={runtime?.configured ? "green" : "amber"} dot>{runtime ? (runtime.configured ? "AI ready" : "AI unavailable") : "Checking AI…"}</Badge>
-              <Badge tone="gray">{runtime?.browser ?? "Chromium"}</Badge>
-            </div>
+            <p className="mt-2 max-w-xl text-center text-sm leading-relaxed text-muted-foreground">Type the flows to check and include the site URL. Review your request, then let QASCADE test it in real browsers.</p>
             {from && (
               <Alert className="mt-6 w-full max-w-2xl border-primary/20 bg-primary/5">
                 <RotateCcw />
@@ -215,7 +215,7 @@ export default function Exploration() {
 
             <div className="mt-8 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2" aria-label="Example testing requests">
               {prompts.map((item) => (
-                <button key={item.title} type="button" onClick={() => choosePrompt(item.prompt)} className="group flex min-h-[64px] items-start gap-3 rounded-xl border bg-card px-4 py-3 text-left shadow-xs transition-all outline-none hover:-translate-y-px hover:border-primary/40 hover:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                <button key={item.title} type="button" disabled={starting} onClick={() => choosePrompt(item.prompt)} className="group flex min-h-[64px] items-start gap-3 rounded-xl border bg-card px-4 py-3 text-left shadow-xs transition-all outline-none hover:-translate-y-px hover:border-primary/40 hover:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50">
                   <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
                   <span className="min-w-0 flex-1 text-sm">{item.title}</span>
                   <ArrowUpRight className="size-4 shrink-0 text-muted-foreground/50 transition-colors group-hover:text-primary" />
@@ -241,7 +241,7 @@ export default function Exploration() {
               )}
               {runtime && !runtime.configured && <Alert className="border-amber-500/30 bg-amber-500/5 text-amber-800 dark:text-amber-300"><AlertCircle /><AlertDescription className="text-inherit">A model provider is not configured on the server. Ask the workspace operator to configure it before starting a run.</AlertDescription></Alert>}
 
-              <form onSubmit={start} className="overflow-hidden rounded-2xl border bg-card shadow-lg shadow-black/5 transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
+              <form onSubmit={start} className="relative rounded-2xl border bg-card shadow-lg shadow-black/5 transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
                 <Label htmlFor="test-request" className="sr-only">Testing request and optional application URL</Label>
                 <Textarea ref={composer} id="test-request" required rows={3} className="max-h-56 min-h-[112px] resize-none rounded-none border-0 bg-transparent px-4 pt-4 text-[15px] leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent" placeholder="e.g. Test sign-up and the onboarding wizard on https://app.example.com — skip payments." value={message} onChange={(event) => { setMessage(event.target.value); setSelectedTarget(null); setAskForTarget(false); setStartError(null); }} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} disabled={starting} />
                 {files.length > 0 && (
@@ -254,7 +254,7 @@ export default function Exploration() {
                     ))}
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-1 border-t bg-muted/30 px-2 py-2">
+                <div className="flex flex-wrap items-center gap-1 rounded-b-2xl border-t bg-muted/30 px-2 py-2">
                   <Tooltip>
                     <TooltipTrigger asChild><Button type="button" variant="ghost" size="sm" onClick={() => fixtureInput.current?.click()} disabled={starting} className="text-muted-foreground"><Paperclip />Fixtures{files.length > 0 && <span className="tabular-nums">· {files.length}</span>}</Button></TooltipTrigger>
                     <TooltipContent>Attach up to 5 files (10 MiB each) for this run only</TooltipContent>
@@ -274,7 +274,7 @@ export default function Exploration() {
                   <span className="flex-1" />
                   {selectedTarget && <Badge tone="blue" className="hidden max-w-[200px] sm:inline-flex"><Globe className="size-3" /><span className="truncate">{new URL(selectedTarget).host}</span></Badge>}
                   <span className="hidden text-xs text-muted-foreground lg:inline">Ctrl ↵ to send</span>
-                  <Button type="submit" size="icon" aria-label="Send testing request" disabled={!ready} className="rounded-xl">{starting ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
+                  <SendButton type="submit" label="Send testing request" iconOnly status={sent ? "sent" : starting ? "sending" : "idle"} disabled={!ready} className="ml-auto size-9 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90" />
                 </div>
                 <Collapsible open={knowledgeOpen} onOpenChange={setKnowledgeOpen}>
                   <CollapsibleContent>

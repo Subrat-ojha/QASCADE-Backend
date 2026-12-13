@@ -19,6 +19,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "QASCADE — Browser testing workspace",
+  icons: { icon: "/qascade-mark.svg", shortcut: "/qascade-mark.svg" },
   description: "Test websites with real AI-driven browsers. Follow workers live, record case outcomes, and review reported findings with playback evidence.",
 };
 

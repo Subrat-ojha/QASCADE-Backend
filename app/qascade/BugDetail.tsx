@@ -52,7 +52,7 @@ export default function BugDetail() {
   const reportText = `QASCADE agent-reported finding ${findingKey(session.id, bug.id)}\n${bug.title}\nSeverity: ${bug.severity}\nParent run: ${session.id}\nSource worker: ${bug.sourceWorker ?? "Not recorded"}\nSource session: ${sourceId}\nURL: ${bug.url}\n\n${bug.description}\n\nExpected: ${bug.expected}\nActual: ${bug.actual}\n\nSteps:\n${bug.steps.map((step, position) => `${position + 1}. ${step}`).join("\n")}`;
   const screenshotPanel = screenshot ? (
     <figure>
-      <a href={screenshot} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border bg-muted"><img src={screenshot} alt={`Recorded screenshot for ${bug.title}`} className="h-auto w-full" /></a>
+      <a href={screenshot} target="_blank" rel="noreferrer" className="flex items-center justify-center overflow-hidden rounded-lg border bg-muted"><img src={screenshot} alt={`Recorded screenshot for ${bug.title}`} className="block h-auto max-h-[48vh] w-auto max-w-full object-contain" /></a>
       <figcaption className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="mr-auto font-mono">{bug.screenshot}</span>
         <a href={screenshot} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline"><ExternalLink className="size-3" />Full size</a>
@@ -96,7 +96,7 @@ export default function BugDetail() {
         <div className="min-w-0 space-y-4">
           <Card className="gap-0 overflow-hidden py-0">
             <Tabs value={tab} onValueChange={(value) => setTab(value as EvidenceTab)} className="gap-0" id="bug-evidence">
-              <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
                 <h2 className="text-sm font-semibold">Evidence</h2>
                 <TabsList>
                   <TabsTrigger value="recording"><Film />Recording</TabsTrigger>

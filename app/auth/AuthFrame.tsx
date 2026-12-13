@@ -3,7 +3,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
-import { LogoMark } from "@/app/qascade/components/ui/Logo";
+import { LogoWordmark } from "@/app/qascade/components/ui/Logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,8 +14,7 @@ export function AuthFrame({ title, description, children, footer }: { title: str
   return (
     <div className="w-full max-w-sm">
       <div className="mb-6 flex flex-col items-center text-center">
-        <LogoMark className="size-12 drop-shadow-sm" />
-        <div className="mt-3 text-sm font-semibold tracking-[0.12em]">QASCADE</div>
+        <LogoWordmark className="mb-3" />
         <div className="text-xs text-muted-foreground">Browser testing workspace · private beta</div>
       </div>
       <Card className="shadow-md">
