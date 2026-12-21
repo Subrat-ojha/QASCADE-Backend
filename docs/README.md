@@ -7,8 +7,9 @@
 
 These documents describe the code in this repository as of December 2026. The product is a
 private beta: everything here reflects what is implemented, not a roadmap promise. For the
-deep single-file code walkthrough, see [`../PROJECT_GUIDE.md`](../PROJECT_GUIDE.md). For
-setup and deployment, see [`../SETUP.md`](../SETUP.md) and [`../DEPLOY.md`](../DEPLOY.md).
+deep single-file code walkthrough, see [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md). For the
+complete product and engineering reference, see [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md).
+For setup and deployment, see [`../SETUP.md`](../SETUP.md) and [`../DEPLOY.md`](../DEPLOY.md).
 
 ## Read this first
 
@@ -121,5 +122,11 @@ worker.ts              worker entry point
 - [`QASCADE_PRESENTATION_QA.md`](QASCADE_PRESENTATION_QA.md) — broad presentation Q&A for the complete application: product, run lifecycle, evidence, AI, security, integrations, workflows, CI, architecture, deployment and limitations.
 - [`QASCADE_DEEP_QA.md`](QASCADE_DEEP_QA.md) — deep technical drill-down: orchestration internals, AI quality, security boundaries, data model, scale, business and hostile questions.
 - [`REGRESSION_SUITE_QA.md`](REGRESSION_SUITE_QA.md) — deeper Regression Suite-specific Q&A appendix.
+- [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) — the long-form codebase study guide.
+- [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) — complete product and engineering reference.
 - [`regression-suite-research.md`](regression-suite-research.md) — evidence base and vendor comparison for the design.
-- [`../PROJECT_GUIDE.md`](../PROJECT_GUIDE.md) — the long-form codebase study guide.
+- [`change-impact-research.md`](change-impact-research.md) — evidence and recommendation for Change Impact.
+- [`scenario-discovery-research.md`](scenario-discovery-research.md) — Scenario Discovery competitor findings and recommendation.
+- [`scenario-discovery-agents-research.md`](scenario-discovery-agents-research.md) — agent-based Scenario Discovery competitor research.
+- [`scenario-discovery-coverage-research.md`](scenario-discovery-coverage-research.md) — Scenario Discovery and coverage-gap research.
+- [`scenario-discovery-design.md`](scenario-discovery-design.md) — recommended Scenario Discovery design.

@@ -632,4 +632,4 @@ Team-owned suites, RBAC/audit, deterministic replay for selected flows, richer C
 - [`REGRESSION_SUITE_PRESENTATION.md`](REGRESSION_SUITE_PRESENTATION.md) — Regression Suite deep-dive deck
 - [`PRODUCT.md`](PRODUCT.md) — product scope
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — technical architecture
-- [`../PROJECT_OVERVIEW.md`](../PROJECT_OVERVIEW.md) — implementation reference
+- [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) — implementation reference

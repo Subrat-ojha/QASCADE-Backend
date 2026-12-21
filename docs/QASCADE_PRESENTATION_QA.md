@@ -9,7 +9,7 @@ Companion documents:
 - [`PRODUCT.md`](PRODUCT.md) — problem, users, principles and scope
 - [`REGRESSION_SUITE_PRESENTATION.md`](REGRESSION_SUITE_PRESENTATION.md) — Regression Suite deck and live demo
 - [`REGRESSION_SUITE_QA.md`](REGRESSION_SUITE_QA.md) — deeper Regression Suite-specific Q&A
-- [`../PROJECT_OVERVIEW.md`](../PROJECT_OVERVIEW.md) — detailed implementation reference
+- [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md) — detailed implementation reference
 
 ---
 

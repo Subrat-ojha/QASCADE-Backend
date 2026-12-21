@@ -12,7 +12,8 @@ The web app and the browser worker are separate services. Postgres is durable st
 - [Competitive positioning](docs/COMPETITORS.md) — category-level comparison and honest trade-offs.
 - [How it works](docs/HOW-IT-WORKS.md) — the full run lifecycle and a UI reading guide.
 - [Architecture](docs/ARCHITECTURE.md) — frontend, backend, data model, security and deployment.
-- [Project guide](PROJECT_GUIDE.md) — long-form codebase study guide.
+- [Project guide](docs/PROJECT_GUIDE.md) — long-form codebase study guide.
+- [Project overview](docs/PROJECT_OVERVIEW.md) — complete product and engineering reference.
 
 ## Brand assets
 
