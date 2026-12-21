@@ -29,6 +29,7 @@ export type SelectedImpactTest = {
   priority: "required" | "recommended";
   affectedFiles: string[];
   evidence: ImpactEvidence[];
+  expectations: { base: string | null; head: string | null };
 };
 export type ConnectedImpact = {
   id: string;

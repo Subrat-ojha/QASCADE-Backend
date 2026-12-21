@@ -330,7 +330,7 @@ The AI layer can interpret a natural-language brief, adapt to observed page stat
 
 ### 69. Can the model see my code repository?
 
-Only Change Impact source evidence that the user has explicitly allowed through the GitHub App and selected repository subset. Ordinary browser runs do not read source repositories.
+Only Change Impact source evidence that the user has explicitly allowed through their GitHub OAuth connection and selected repository subset. Ordinary browser runs do not read source repositories.
 
 ### 70. Does the model see my database?
 
@@ -426,7 +426,7 @@ Usually the Jira issue lacks a usable defect description, steps or expected beha
 
 ### 91. How does GitHub Change Impact work?
 
-Each user connects through a GitHub App, selects allowed repositories, chooses an open PR, and QASCADE fetches PR metadata, changed files and immutable base/head source. It builds a static JS/TS dependency graph, selects historical/new checks and runs approved browser tests against deployments.
+Each user connects through a GitHub OAuth App, selects allowed repositories, chooses an open PR, and QASCADE fetches PR metadata, changed files and immutable base/head source. It builds a static JS/TS dependency graph, selects historical/new checks and runs approved browser tests against deployments.
 
 ### 92. Does QASCADE deploy the PR environment?
 

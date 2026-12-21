@@ -174,7 +174,7 @@ from visible provenance, not from a clean dashboard.
 | Quotas | Implemented | Runs/day, active runs, workers/run, turns/worker |
 | Billing / plans | Not implemented | Private beta; quotas only |
 | Editable regression suite | Implemented | Versioned assertions, reviewed enablement, manual/scheduled/CI execution, encrypted test accounts, fixtures and evidence-linked results |
-| CI/CD integrations | Partial | Personal read-only GitHub App PR analysis, Jira filing/retests, Slack run notifications and regression-suite CI triggers; no provider webhooks |
+| CI/CD integrations | Partial | Personal read-only GitHub OAuth PR analysis, Jira filing/retests, Slack run notifications and regression-suite CI triggers; no provider webhooks |
 | SSO / RBAC / audit log | Not implemented | Single role: authenticated owner |
 | Mobile/native app testing | Not implemented | Web targets only |
 | OCR for scanned PDFs | Not implemented | Image-only PDFs are explicitly unsupported |

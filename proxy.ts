@@ -7,7 +7,7 @@ export default async function proxy(request: NextRequest) {
   if (!middleware) {
     middleware = getAuth().middleware({
       loginUrl: "/auth/sign-in",
-      publicRoutes: ["/", "/auth/sign-in", "/auth/sign-up", "/auth/forgot-password", "/auth/reset-password"],
+      publicRoutes: ["/", "/auth/sign-in", "/auth/sign-up", "/auth/forgot-password", "/auth/reset-password", "/qascade-logo.svg", "/qascade-mark.svg"],
     });
   }
   return middleware(request);

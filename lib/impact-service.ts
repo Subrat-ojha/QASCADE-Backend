@@ -1,7 +1,7 @@
 import type { FixtureUpload } from "./agent";
 import { GithubError, fetchPullSnapshot, getGithubPull, validateGithubRepository } from "./github";
 import { analyzeRepositoryImpact } from "./impact-graph";
-import { buildConnectedImpactPrompt, ImpactSelectionError, selectImpactTests } from "./impact-selector";
+import { buildConnectedImpactPrompt, ImpactSelectionError, reviewImpactExpectations, selectImpactTests } from "./impact-selector";
 import { claimImpactLaunch, createImpact, getImpact, impactHistory, releaseImpactLaunch, saveImpact } from "./impact-store";
 import { compareImpactRuns } from "./impact-comparison";
 import { checkTargetUrl } from "./safety";
@@ -63,8 +63,12 @@ export async function runConnectedImpact(ownerId: string, id: string, input: Rec
   const baseUrl = input.compare ? await deploymentUrl(input.baseUrl ?? initial.baseUrl, true) : undefined;
   if (baseUrl && baseUrl === headUrl) throw new RunRequestError("Base and changed deployments must have different URLs.");
   // Validate selections (including mandatory smoke cases) before any state or browser run is created.
-  try { buildConnectedImpactPrompt(initial, headUrl!, selectedIds); }
-  catch (error) { throw new RunRequestError(error instanceof Error ? error.message : "The selected test plan is invalid."); }
+  try {
+    const tests = reviewImpactExpectations(initial, selectedIds, input.expectations);
+    buildConnectedImpactPrompt({ ...initial, tests }, headUrl!, selectedIds, "head");
+  } catch (error) {
+    throw new RunRequestError(error instanceof Error ? error.message : "The selected test plan is invalid.", initial.headRunId || initial.baseRunId ? 409 : 400);
+  }
   await claimImpactLaunch(ownerId, id);
   try {
     const impact = (await getImpact(ownerId, id))!;
@@ -73,18 +77,20 @@ export async function runConnectedImpact(ownerId: string, id: string, input: Rec
     }
     const current = await getGithubPull(ownerId, impact.repository, impact.pullNumber, signal);
     if (current.headSha !== impact.headSha || current.baseSha !== impact.baseSha) throw new RunRequestError("The pull request changed after analysis. Analyze the latest revision before running tests.", 409);
+    try { impact.tests = reviewImpactExpectations(impact, selectedIds, input.expectations); }
+    catch (error) { throw new RunRequestError(error instanceof Error ? error.message : "The reviewed expectations are invalid.", 409); }
     impact.selectedIds = selectedIds;
     impact.compare = input.compare;
     impact.headUrl = headUrl;
     impact.baseUrl = baseUrl;
     await saveImpact(ownerId, impact);
     if (!impact.headRunId) {
-      const run = await startOwnedRun(ownerId, { prompt: buildConnectedImpactPrompt(impact, headUrl!, selectedIds), target: headUrl, credentials: input.credentials, fixtures, executionPlan: { kind: "change-impact", sourceId: impact.id, tests: impact.tests.filter((test) => selectedIds.includes(test.id)).map(({ id, title }) => ({ id, title })) } });
+      const run = await startOwnedRun(ownerId, { prompt: buildConnectedImpactPrompt(impact, headUrl!, selectedIds, "head"), target: headUrl, credentials: input.credentials, fixtures, executionPlan: { kind: "change-impact", sourceId: impact.id, tests: impact.tests.filter((test) => selectedIds.includes(test.id)).map(({ id, title }) => ({ id, title })) } });
       impact.headRunId = run.id;
       await saveImpact(ownerId, impact);
     }
     if (baseUrl && !impact.baseRunId) {
-      const run = await startOwnedRun(ownerId, { prompt: buildConnectedImpactPrompt(impact, baseUrl, selectedIds), target: baseUrl, credentials: input.credentials, fixtures, executionPlan: { kind: "change-impact", sourceId: impact.id, tests: impact.tests.filter((test) => selectedIds.includes(test.id)).map(({ id, title }) => ({ id, title })) } });
+      const run = await startOwnedRun(ownerId, { prompt: buildConnectedImpactPrompt(impact, baseUrl, selectedIds, "base"), target: baseUrl, credentials: input.credentials, fixtures, executionPlan: { kind: "change-impact", sourceId: impact.id, tests: impact.tests.filter((test) => selectedIds.includes(test.id)).map(({ id, title }) => ({ id, title })) } });
       impact.baseRunId = run.id;
       await saveImpact(ownerId, impact);
     }

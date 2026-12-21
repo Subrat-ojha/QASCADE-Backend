@@ -3,7 +3,7 @@ import test from "node:test";
 import { compareImpactRuns } from "./impact-comparison";
 import type { ConnectedImpact } from "./impact-types";
 import type { Session, TestCase } from "./types";
-const impact: ConnectedImpact = { id: "i", repository: "owner/repo", pullNumber: 1, title: "Checkout", url: "https://github.com/owner/repo/pull/1", baseSha: "a", headSha: "b", createdAt: 1, status: "ready", summary: "", graph: { changedFiles: [], affectedFiles: [], warnings: [] }, warnings: [], usage: { input: 0, output: 0, calls: 0 }, tests: ["CI-001", "CI-002", "CI-003", "CI-004"].map((id) => ({ id, title: id, reason: "regression", kind: "new", priority: "recommended", affectedFiles: [], evidence: [] })) };
+const impact: ConnectedImpact = { id: "i", repository: "owner/repo", pullNumber: 1, title: "Checkout", url: "https://github.com/owner/repo/pull/1", baseSha: "a", headSha: "b", createdAt: 1, status: "ready", summary: "", graph: { changedFiles: [], affectedFiles: [], warnings: [] }, warnings: [], usage: { input: 0, output: 0, calls: 0 }, tests: ["CI-001", "CI-002", "CI-003", "CI-004"].map((id) => ({ id, title: id, reason: "regression", kind: "new", priority: "recommended", affectedFiles: [], evidence: [], expectations: { base: "The contract holds.", head: "The contract holds." } })) };
 const session = (id: string, cases: TestCase[], status: Session["status"] = "complete"): Session => ({ id, prompt: "", status, createdAt: 1, events: [], bugs: [], videos: [], testCases: cases });
 const row = (id: string, status: TestCase["status"]): TestCase => ({ id, title: `[${id}] Check`, status });
 

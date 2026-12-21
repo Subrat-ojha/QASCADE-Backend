@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { buildConnectedImpactPrompt, ImpactSelectionError, selectImpactTests } from "./impact-selector";
+import { buildConnectedImpactPrompt, ImpactSelectionError, reviewImpactExpectations, selectImpactTests } from "./impact-selector";
 import type { ConnectedImpact, DependencyImpact, PullSnapshot } from "./impact-types";
 import type { Session } from "./types";
 
@@ -17,7 +17,7 @@ const history: Session[] = [{
     { id: "passed-case", title: "Cart quantity updates totals", status: "passed", notes: "Two items produced expected total" },
   ] }],
 }];
-const hypothesis = { title: "Expired coupon leaves cart total unchanged", reason: "The coupon validation patch may alter persisted totals; verify applicability in the browser.", kind: "new", priority: "recommended", affectedFiles: ["cart.ts"], evidence: [] };
+const hypothesis = { title: "Expired coupon leaves cart total unchanged", reason: "The coupon validation patch may alter persisted totals; verify applicability in the browser.", kind: "new", priority: "recommended", affectedFiles: ["cart.ts"], evidence: [], expectations: { base: "Expired coupons are rejected without changing the total.", head: "Expired coupons are rejected without changing the total." } };
 
 function model(t: TestContext, plan: unknown) {
   const requests: { headers: Headers; payload: Record<string, unknown> }[] = [];
@@ -50,6 +50,8 @@ test("failed and blocked real cases remain required even when omitted by the mod
   assert.equal(required.length, 2);
   assert.deepEqual(required.map((item) => item.evidence[0].caseId).sort(), ["blocked-case", "failed-case"]);
   assert.ok(required.every((item) => item.kind === "existing"));
+  assert.ok(required.every((item) => item.expectations.base === null && item.expectations.head === null));
+  assert.ok(result.warnings.some((warning) => warning.includes("without model-supplied revision expectations")));
   assert.equal(new Set(result.tests.map((item) => item.id)).size, 3);
   const messages = requests[0].payload.messages as { content: string }[];
   const input = JSON.parse(messages[1].content);
@@ -105,7 +107,7 @@ const connected: ConnectedImpact = {
 };
 
 test("connected prompt preserves immutable revisions, exact bracketed IDs and untrusted-data boundaries", () => {
-  const prompt = buildConnectedImpactPrompt(connected, "https://preview.example.test", ["CI-001"]);
+  const prompt = buildConnectedImpactPrompt(connected, "https://preview.example.test", ["CI-001"], "head");
   assert.ok(prompt.startsWith("https://preview.example.test/\n"));
   assert.match(prompt, /immutable-base/);
   assert.match(prompt, /immutable-head/);
@@ -119,11 +121,11 @@ test("connected prompt preserves immutable revisions, exact bracketed IDs and un
 });
 
 test("prompt rejects unsafe targets, unknown selections and omission of required tests", () => {
-  for (const target of ["javascript:alert(1)", "file:///tmp/site", "https://user:password@example.com", "not a URL"]) assert.throws(() => buildConnectedImpactPrompt(connected, target, ["CI-001"]));
-  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", []), /Select at least one/);
-  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-999"]), /Unknown/);
-  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-002"]), /Required/);
-  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-001", "CI-001"]), /duplicate/);
+  for (const target of ["javascript:alert(1)", "file:///tmp/site", "https://user:password@example.com", "not a URL"]) assert.throws(() => buildConnectedImpactPrompt(connected, target, ["CI-001"], "head"));
+  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", [], "head"), /Select at least one/);
+  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-999"], "head"), /Unknown/);
+  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-002"], "head"), /Required/);
+  assert.throws(() => buildConnectedImpactPrompt(connected, "https://example.test", ["CI-001", "CI-001"], "head"), /duplicate/);
 });
 
 test("a model cannot rename a required failed assertion to conceal the historical failure", async (t) => {
@@ -172,6 +174,151 @@ test("source gaps in a module named deployment still require full smoke", async 
   model(t, { summary: "Local source dependency missing", tests: [hypothesis] });
   const result = await selectImpactTests(pull, { ...graph, warnings: ["Unresolved local import: deployment.ts -> ./missing"] }, history, "analysis", new AbortController().signal, { input: 0, output: 0, calls: 0 });
   assert.equal(result.tests.filter((item) => item.priority === "required").length, 3);
+});
+
+function executionPayload(prompt: string) {
+  return JSON.parse(prompt.split("BEGIN_UNTRUSTED_IMPACT_JSON\n")[1].split("\nEND_UNTRUSTED_IMPACT_JSON")[0]);
+}
+
+test("an intended pricing change sends old acceptance criteria only to base and new criteria only to head", async (t) => {
+  const pricing = {
+    ...hypothesis,
+    title: "Checkout shipping matches the revision's contract",
+    expectations: { base: "Shipping is $5.99.", head: "Shipping is $9.99." },
+  };
+  model(t, { summary: "An intended shipping policy update", tests: [pricing] });
+  const plan = await selectImpactTests(pull, graph, [], "pricing", new AbortController().signal, { input: 0, output: 0, calls: 0 });
+  const impact = { ...connected, tests: plan.tests };
+  const base = executionPayload(buildConnectedImpactPrompt(impact, "https://base.example.test", ["CI-001"], "base"));
+  const head = executionPayload(buildConnectedImpactPrompt(impact, "https://head.example.test", ["CI-001"], "head"));
+  assert.deepEqual(base.deployment, { revision: "base", sha: "immutable-base" });
+  assert.deepEqual(head.deployment, { revision: "head", sha: "immutable-head" });
+  assert.equal(base.cases[0].expectedOutcome, "Shipping is $5.99.");
+  assert.equal(head.cases[0].expectedOutcome, "Shipping is $9.99.");
+  assert.ok(!JSON.stringify(base.cases).includes("$9.99"));
+  assert.ok(!JSON.stringify(head.cases).includes("$5.99"));
+  assert.equal(base.cases[0].id, head.cases[0].id);
+});
+
+test("intentional regressions retain the unchanged pricing contract on both deployments", async (t) => {
+  const contract = "With $100 subtotal and SAVE10, tax is $7.20, shipping $5.99 and total $103.19.";
+  model(t, { summary: "The implementation violates the existing contract", tests: [{ ...hypothesis, title: "Checkout honors the established pricing contract", expectations: { base: contract, head: contract } }] });
+  const plan = await selectImpactTests(pull, graph, [], "regression", new AbortController().signal, { input: 0, output: 0, calls: 0 });
+  for (const deployment of ["base", "head"] as const) {
+    const payload = executionPayload(buildConnectedImpactPrompt({ ...connected, tests: plan.tests }, `https://${deployment}.example.test`, ["CI-001"], deployment));
+    assert.equal(payload.cases[0].expectedOutcome, contract);
+  }
+});
+
+test("missing, blank or malformed per-revision criteria are rejected instead of reusing changed values", async (t) => {
+  const response: { summary: string; tests: unknown[] } = { summary: "Invalid criteria", tests: [] };
+  model(t, response);
+  for (const expectations of [undefined, {}, { head: "Shipping is $9.99." }, { base: "", head: "Valid" }, { base: " ", head: "Valid" }, { base: 123, head: "Valid" }, { base: "x".repeat(2001), head: "Valid" }, { base: "Valid", head: "Valid", extra: "unexpected" }]) {
+    response.tests = [{ ...hypothesis, expectations }];
+    await assert.rejects(selectImpactTests(pull, graph, [], "invalid", new AbortController().signal, { input: 0, output: 0, calls: 0 }), /explicit base and head expectations/);
+  }
+});
+
+test("a stale generated impact title cannot replace the explicit product contract in either run", async (t) => {
+  const previous: Session = {
+    ...history[0],
+    executionPlan: { kind: "change-impact", sourceId: "old-analysis", tests: [{ id: "old-check", title: "Shipping is $9.99" }] },
+    workers: undefined,
+    testCases: [{ id: "old-check", title: "Shipping is $9.99", status: "failed", notes: "Base showed the correct contractual $5.99." }],
+  };
+  const requests = model(t, { summary: "The old generated assertion was not an authorized policy change", tests: [{
+    ...hypothesis, kind: "existing",
+    evidence: [{ sessionId: previous.id, workerId: previous.id, caseId: "old-check" }],
+    expectations: { base: "Shipping remains $5.99.", head: "Shipping remains $5.99." },
+  }] });
+  const plan = await selectImpactTests(pull, graph, [previous], "corrected-contract", new AbortController().signal, { input: 0, output: 0, calls: 0 });
+  const supplied = JSON.parse((requests[0].payload.messages as { content: string }[])[1].content);
+  assert.equal(supplied.history[0].origin, "change-impact");
+  assert.equal(plan.tests[0].title, "Shipping is $9.99");
+  for (const revision of ["base", "head"] as const) {
+    const payload = executionPayload(buildConnectedImpactPrompt({ ...connected, tests: plan.tests }, "https://example.test", ["CI-001"], revision));
+    assert.equal(payload.cases[0].expectedOutcome, "Shipping remains $5.99.");
+  }
+});
+
+test("reanalysis removes an unsupported generated toast clause without changing the pricing contract or past result", async (t) => {
+  const previous: Session = {
+    ...history[0],
+    executionPlan: { kind: "change-impact", sourceId: "old-analysis", tests: [{ id: "coupon-total", title: "Checkout coupon total is correct" }] },
+    workers: undefined,
+    testCases: [{ id: "coupon-total", title: "Checkout coupon total is correct", status: "blocked", notes: 'Pricing matched $103.19; generated criterion demanded "SAVE10 applied." but the actual toast was "Discount applied".' }],
+  };
+  const original = structuredClone(previous);
+  const contract = "With one $100 item and SAVE10, discount is $10, tax $7.20, shipping $5.99, total $103.19.";
+  const requests = model(t, { summary: "Retain pricing, not unsupported incidental wording", tests: [{
+    ...hypothesis, kind: "existing",
+    evidence: [{ sessionId: previous.id, workerId: previous.id, caseId: "coupon-total" }],
+    expectations: { base: contract, head: contract },
+  }] });
+  const snapshot: PullSnapshot = {
+    ...pull,
+    sources: [...pull.sources, { path: "cart-page.ts", revision: "base", content: 'toast("Discount applied"); setCodes([...getCodes(), code]);' }, { path: "unrelated.ts", revision: "head", content: 'toast("Unrelated message");' }],
+  };
+  const plan = await selectImpactTests(snapshot, { ...graph, affectedFiles: [{ path: "cart-page.ts", via: ["cart.ts", "cart-page.ts"] }] }, [previous], "corrected-coupon", new AbortController().signal, { input: 0, output: 0, calls: 0 });
+  const supplied = JSON.parse((requests[0].payload.messages as { content: string }[])[1].content);
+  assert.ok(supplied.sources.some((source: { path: string; content: string }) => source.path === "cart-page.ts" && source.content.includes('toast("Discount applied")')));
+  assert.ok(!supplied.sources.some((source: { path: string }) => source.path === "unrelated.ts"));
+  assert.equal(plan.tests[0].priority, "required");
+  assert.deepEqual(plan.tests[0].evidence, [{ sessionId: previous.id, workerId: previous.id, caseId: "coupon-total" }]);
+  for (const revision of ["base", "head"] as const) {
+    const prompt = buildConnectedImpactPrompt({ ...connected, tests: plan.tests }, "https://example.test", ["CI-001"], revision);
+    assert.equal(executionPayload(prompt).cases[0].expectedOutcome, contract);
+    assert.ok(!prompt.includes("SAVE10 applied."));
+  }
+  assert.deepEqual(previous, original);
+});
+
+test("reviewed criteria replace unsupported generated wording only before launch", () => {
+  const original = structuredClone(connected);
+  const contract = "SAVE10 discounts $100 by $10; tax $7.20, shipping $5.99, total $103.19.";
+  const reviewed = reviewImpactExpectations(connected, ["CI-001"], { "CI-001": { base: contract, head: contract } });
+  assert.equal(reviewed[0].expectations.base, contract);
+  assert.equal(reviewed[0].expectations.head, contract);
+  assert.equal(reviewed[1], connected.tests[1]);
+  assert.equal(reviewed[0].id, connected.tests[0].id);
+  assert.equal(reviewed[0].title, connected.tests[0].title);
+  assert.deepEqual(connected, original);
+  for (const frozen of [{ ...connected, baseRunId: "base-started" }, { ...connected, headRunId: "head-started" }]) {
+    assert.throws(() => reviewImpactExpectations(frozen, ["CI-001"], { "CI-001": { base: contract, head: contract } }), /frozen/);
+    assert.deepEqual(reviewImpactExpectations(frozen, ["CI-001"], { "CI-001": connected.tests[0].expectations }), frozen.tests);
+  }
+});
+
+test("criteria review rejects unknown IDs, omitted criteria, extra fields and oversized text", () => {
+  for (const input of [
+    null, [], {}, { "CI-999": hypothesis.expectations },
+    { "CI-001": hypothesis.expectations, "CI-002": hypothesis.expectations },
+    { "CI-001": { base: "Only one revision" } },
+    { "CI-001": { base: " ", head: "Valid" } },
+    { "CI-001": { base: "x".repeat(2001), head: "Valid" } },
+    { "CI-001": { base: "Valid", head: "Valid", status: "passed" } },
+  ]) {
+    assert.throws(() => reviewImpactExpectations(connected, ["CI-001"], input));
+  }
+  const unknown = reviewImpactExpectations(connected, ["CI-001"], { "CI-001": { base: null, head: "Known criterion" } });
+  assert.equal(unknown[0].expectations.base, null);
+  assert.equal(unknown[0].expectations.head, "Known criterion");
+});
+
+test("an unknown baseline criterion stays unknown while the changed criterion is retained", async (t) => {
+  model(t, { summary: "Baseline acceptance criteria were not supplied", tests: [{ ...hypothesis, expectations: { base: null, head: "Feature is available on the changed deployment." } }] });
+  const plan = await selectImpactTests(pull, graph, [], "unknown-base", new AbortController().signal, { input: 0, output: 0, calls: 0 });
+  const impact = { ...connected, tests: plan.tests };
+  assert.equal(executionPayload(buildConnectedImpactPrompt(impact, "https://base.example.test", ["CI-001"], "base")).cases[0].expectedOutcome, null);
+  assert.equal(executionPayload(buildConnectedImpactPrompt(impact, "https://head.example.test", ["CI-001"], "head")).cases[0].expectedOutcome, "Feature is available on the changed deployment.");
+});
+
+test("old persisted plans require reanalysis and cannot launch either deployment", () => {
+  const { expectations: _expectations, ...legacyTest } = connected.tests[0];
+  const legacy = { ...connected, tests: [legacyTest] } as ConnectedImpact;
+  for (const revision of ["base", "head"] as const) {
+    assert.throws(() => buildConnectedImpactPrompt(legacy, "https://example.test", ["CI-001"], revision), /Analyze the pull request again/);
+  }
 });
 
 test("malformed tool-call envelopes become safe selection errors rather than raw type errors", async (t) => {

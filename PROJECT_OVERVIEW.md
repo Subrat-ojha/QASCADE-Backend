@@ -736,13 +736,14 @@ Given a repository and pull request, QASCADE reads the changed code at immutable
 
 Explicit limits: static dependency analysis is not runtime coverage; the selection is not instrumented per-test coverage; before/after is case-outcome comparison, not pixel diff or causal proof.
 
-### 13.2 GitHub OAuth
+### 13.2 GitHub OAuth connection
 
-- Connect starts `GET /api/integrations/github/connect`: config check, 32-byte state + PKCE verifier, state hash stored for 10 minutes, single use.
+- Connect starts `GET /api/integrations/github/connect`: config check, 32-byte state stored hashed for 10 minutes and single use.
+- The user is redirected to `github.com/login/oauth/authorize` with the fixed callback `<APP_URL>/api/integrations/github/callback` and `repo` scope (classic OAuth has no finer private-repository scope; QASCADE only reads).
 - Callback atomically marks the state consumed before exchanging the code, then calls `/user` to bind the GitHub identity. The final encrypted save deletes the still-valid consumed attempt in the same statement; disconnect invalidates that attempt, so an in-flight callback cannot recreate credentials after disconnect.
-- Authorization uses a GitHub App, not broad OAuth `repo` scope. Users install the App on approved repositories and select QASCADE's allowed subset in Settings. `APP_URL` must be an HTTPS origin (HTTP only for localhost).
-- Tokens are AES-256-GCM encrypted with owner/provider-bound AAD and dedicated `INTEGRATIONS_KEY`; refresh tokens are used before expiry and the GitHub identity is re-verified; credential updates use compare-and-swap.
-- Disconnect revokes the current user token (not every token for the external GitHub account), deletes the local connection with CAS and cancels pending/consumed authorization attempts. Failed remote revocation is reported and keeps the row for retry; already-invalid tokens and unreadable ciphertext have explicit local recovery.
+- `/user/repos` lists what the account can read. Results are capped at 1,000 repositories, and only the subset selected in Settings is ever used.
+- Tokens are AES-256-GCM encrypted with owner/provider-bound AAD and dedicated `INTEGRATIONS_KEY`; credential and selection updates use compare-and-swap.
+- Disconnect revokes the current user token with Basic OAuth App credentials (not every token for the GitHub account), deletes the local connection with CAS and cancels pending authorization attempts. Failed remote revocation is reported and keeps the row for retry; already-invalid tokens and unreadable ciphertext have explicit local recovery.
 - All GitHub requests pin the API origin, refuse redirects, cap response bytes, handle rate limits with retry hints, and never echo tokens/codes.
 
 ### 13.3 Snapshot pipeline
@@ -832,7 +833,7 @@ UI (`/change-impact`): connect card; repository/PR selectors; optional applicati
 
 ### 14.4 GitHub
 
-Covered in §13.2. A read-only GitHub App and the user's selected repository subset bound access; disconnect revokes the current user token and removes the local connection.
+Covered in §13.2. A read-only OAuth App grant and the user's selected repository subset bound access; disconnect revokes the current user token and removes the local connection.
 
 ### 14.5 Slack
 
@@ -959,7 +960,7 @@ Users connect a workspace through OAuth in **Settings → Integrations**, invite
 
 ### 16.7 Change Impact journey
 
-1. Open **Settings → Integrations**, install the read-only GitHub App on approved repositories, connect your account and select allowed repositories.
+1. Open **Settings → Integrations**, click **Connect GitHub** and select allowed repositories.
 2. Pick a repository and an open pull request (or supply an application URL if GitHub has no deployment).
 3. **Analyze pull request**: watch the `analyzing` state; then review:
    - summary, base→head SHAs, changed/affected counts, planned checks;
@@ -1083,7 +1084,7 @@ All routes require a Neon Auth session unless noted. All errors are JSON `{ erro
 | `SIGNUP_ALLOWLIST` | empty | Restrict email/password sign-ups |
 | `INTEGRATIONS_KEY` | required for integrations | Dedicated encryption secret, shared by web and workers |
 | `APP_URL` | empty | Provider callbacks and evidence links |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG` | empty | Read-only GitHub App |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | Classic GitHub OAuth App |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | empty | Slack OAuth app |
 | `DATA_DIR` | `./data` | Artifact root |
 | `FFMPEG_PATH` | `ffmpeg` | Clip encoder |
@@ -1137,7 +1138,7 @@ The deployment guide covers Oracle Cloud Always Free, GCP e2-micro, Cloudflare T
   - suite credential encryption/AAD;
   - same-origin mutation validation with Docker public/internal origins and foreign-origin rejection;
   - impact graph resolution, selector bounds/evidence validation, comparison;
-  - GitHub OAuth/App permissions/repository selection, shared integration encryption and authorization/disconnect CAS;
+  - GitHub OAuth/repository selection, shared integration encryption and authorization/disconnect CAS;
   - Jira connection/run snapshots and filing, Slack OAuth/channel settings and pinned notification lifecycle;
   - replay segments/clips, run start, approved execution, browser scenario policy;
   - LLM usage/pricing.

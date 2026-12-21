@@ -14,6 +14,10 @@ The web app and the browser worker are separate services. Postgres is durable st
 - [Architecture](docs/ARCHITECTURE.md) — frontend, backend, data model, security and deployment.
 - [Project guide](PROJECT_GUIDE.md) — long-form codebase study guide.
 
+## Brand assets
+
+The Qascade mark and wordmark are transparent vectors in `public/qascade-mark.svg` and `public/qascade-logo.svg`. They stay sharp at any size, and the shared in-app logo adapts to the selected light or dark theme. When embedded as images, the SVGs follow the container's CSS color scheme; opened directly, they follow the system color scheme. Sidebar, authentication, Exploration, live-run headers and browser icons use the new brand.
+
 ## Stack
 
 - Next.js 16 App Router, React 19, TypeScript, Tailwind CSS
@@ -71,6 +75,8 @@ npm run worker
 
 Open the app, create an account, and send a request such as “Run an end-to-end test on example.com.” Full URLs and bare domains are accepted; bare domains use HTTPS (localhost uses HTTP). If the target is missing or ambiguous, the composer asks for clarification.
 
+
+
 `RUNNER_MODE=inline` runs orchestration inside the web process and does not need a worker, which is useful for quick local development.
 
 ## What a run does
@@ -86,6 +92,10 @@ Open the app, create an account, and send a request such as “Run an end-to-end
 A narrow task can use one worker; broader tasks can split independent risks. There is no fixed worker, case or bug count.
 
 The log panel switches between Activity, Cases, Console, Network and Controls for the selected worker. Console messages and completed or failed network responses are captured, filterable and exportable, with the latest 2,000 retained per worker. Click a bug to play its focused reproduction clip: only the interval from the first browser action after `begin_reproduction` to the report, joined across tabs. Legacy findings without focused boundaries show an explicit no-clip message instead of full-session footage.
+
+The live-run header shows one progress cell per tracked case: green for passed, red for failed, amber for blocked, gray for not applicable, blue for running, and dark gray for pending. “Resolved” includes failed, blocked and not-applicable cases; it does not mean passed.
+
+Below it, the activity chart plots cumulative current outcomes from server-recorded case-completion timestamps. Hover or use the arrow keys to inspect a case; red failure markers and the failure list open its recorded evidence. Repeated recordings do not add extra tests, and reopening a case removes it from the curve until it is resolved again. Older outcomes without timestamps are disclosed and omitted, never assigned guessed times. Ended timelines stop at the latest recorded activity.
 
 **Stop** cancels queued and active workers, provider/mailbox requests, and browser actions. The parent remains running until workers finish recording cleanup. Saved recordings remain available after stopping; recording failures appear in logs and reports.
 
