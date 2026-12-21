@@ -2,6 +2,7 @@ import { getRuntimeDefaults, startSession, type FixtureUpload } from "./agent";
 import { assertCredentialsKey, parseCredentials } from "./credentials";
 import { isJiraLabel } from "./jira";
 import { jiraConnection } from "./jira-connection";
+import { KnowledgeError, knowledgeForRun } from "./knowledge-service";
 import { IntegrationError } from "./integrations";
 import { checkTargetUrl } from "./safety";
 import { getUserUsage } from "./store";
@@ -14,7 +15,7 @@ export class RunRequestError extends Error {
 
 /** Common policy for composer and repository-driven runs. Auth is enforced by each caller. */
 export async function startOwnedRun(ownerId: string, input: {
-  prompt: unknown; options?: unknown; credentials?: unknown; jira?: unknown; fixtures?: FixtureUpload[]; executionPlan?: Session["executionPlan"]; suiteRun?: Session["suiteRun"]; target?: string; scenarioDiscoveryId?: string;
+  prompt: unknown; options?: unknown; credentials?: unknown; jira?: unknown; knowledgeBaseId?: unknown; fixtures?: FixtureUpload[]; executionPlan?: Session["executionPlan"]; suiteRun?: Session["suiteRun"]; target?: string; scenarioDiscoveryId?: string;
 }) {
   if (typeof input.prompt !== "string" || !input.prompt.trim()) throw new RunRequestError("Enter what you want tested.");
   const prompt = input.prompt.trim();
@@ -47,6 +48,7 @@ export async function startOwnedRun(ownerId: string, input: {
     }
   }
   const jira = await parseJiraOptions(ownerId, input.jira);
+  const knowledge = await parseKnowledge(ownerId, input.knowledgeBaseId);
   if (!process.env.LLM_API_KEY) throw new RunRequestError("LLM_API_KEY is not set. Add it to the server environment and restart.");
   const maxRunsPerDay = Math.max(1, Number(process.env.MAX_RUNS_PER_DAY) || 10);
   const maxActiveRuns = Math.max(1, Number(process.env.MAX_ACTIVE_RUNS) || 2);
@@ -58,7 +60,18 @@ export async function startOwnedRun(ownerId: string, input: {
   options.maxWorkers = Math.min(options.maxWorkers ?? maxWorkers, maxWorkers);
   options.maxSteps = Math.min(options.maxSteps ?? maxSteps, maxSteps);
   options.concurrency = Math.min(options.concurrency ?? 2, 8);
-  return startSession(prompt, ownerId, options, input.fixtures ?? [], credentials, input.executionPlan, input.suiteRun, input.scenarioDiscoveryId, jira);
+  return startSession(prompt, ownerId, options, input.fixtures ?? [], credentials, input.executionPlan, input.suiteRun, input.scenarioDiscoveryId, jira, knowledge);
+}
+
+/** An owned knowledge base ID, frozen into the run; empty or missing means none. */
+async function parseKnowledge(ownerId: string, value: unknown) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new RunRequestError("The knowledge base must be given by its ID.");
+  try { return await knowledgeForRun(ownerId, value); }
+  catch (error) {
+    if (error instanceof KnowledgeError) throw new RunRequestError(error.status === 404 ? "The selected knowledge base no longer exists. Choose another one." : error.message, error.status);
+    throw error;
+  }
 }
 
 /** { retestKnown?: boolean, autoFile?: boolean, label?: string }; both flags false means no Jira link. */

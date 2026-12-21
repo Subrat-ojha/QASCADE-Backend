@@ -240,9 +240,9 @@ The queue is deliberately small and durable:
 
 | Technology | Role |
 |---|---|
-| **OpenAI-compatible `/chat/completions`** | Default base `https://opencode.ai/inference/go/openai/v1`, default model `glm-5.3-flash`; any provider/model supporting tool calls works |
+| **OpenAI-compatible `/chat/completions`** | Default base `https://iq.ibaseit.com/llm/v1` (IBaseIQ, office network/VPN), default model `coder-fast`; any provider/model supporting tool calls works |
 | **Strict JSON-schema tool calls** | Planner (`submit_plan`), impact selector (`submit_impact_plan`), scenario synthesis (`propose_scenarios`), browser tools |
-| **`x-opencode-session` header** | Required by the default provider; carries the session id |
+| **`x-opencode-session` header** | Sent only to OpenCode Go hosts, which require it; carries the session id |
 | **TypeScript compiler API** | Parses JS/TS imports for the dependency impact graph (no code executed) |
 | **GitHub REST API v3** | OAuth, repositories, pull requests, changed files, git trees/blobs, deployments |
 | **Jira Cloud REST API v3** | Files findings as issues in Atlassian Document Format (ADF) |
@@ -824,11 +824,11 @@ UI (`/change-impact`): connect card; repository/PR selectors; optional applicati
 ### 14.3 LLM provider
 
 - Any OpenAI-compatible `/chat/completions`; `LLM_BASE_URL` gets `/chat/completions` appended.
-- Default provider: OpenCode Go, default model `glm-5.3-flash`.
+- Default provider: IBaseIQ, default model `coder-fast` (OpenCode Go remains supported by setting `LLM_BASE_URL`).
 - Tool calls required; vision optional (`LLM_VISION`).
 - Reported prompt/completion tokens are accumulated per session; `listSessions` sums child workers; `LLM_INPUT_PRICE_PER_MTOK`/`LLM_OUTPUT_PRICE_PER_MTOK` produce an estimated cost; without prices or usage the UI says “unknown,” not `$0`.
 - 429/5xx retried twice with backoff; other statuses fail with a bounded error body.
-- `x-opencode-session` header preserved.
+- `x-opencode-session` header preserved for OpenCode Go hosts.
 
 ### 14.4 GitHub
 
@@ -1060,8 +1060,8 @@ All routes require a Neon Auth session unless noted. All errors are JSON `{ erro
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_API_KEY` | required | Provider key |
-| `LLM_BASE_URL` | OpenCode Go | OpenAI-compatible base URL |
-| `LLM_MODEL` | `glm-5.3-flash` | Tool-calling model |
+| `LLM_BASE_URL` | `https://iq.ibaseit.com/llm/v1` (IBaseIQ) | OpenAI-compatible base URL |
+| `LLM_MODEL` | `coder-fast` | Tool-calling model |
 | `LLM_VISION` | `true` | Send screenshots to the model |
 | `LLM_INPUT_PRICE_PER_MTOK`, `LLM_OUTPUT_PRICE_PER_MTOK` | unset | Cost estimates |
 | `DATABASE_URL` | required | Neon pooled connection |

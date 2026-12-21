@@ -13,12 +13,14 @@ test("composer and impact runs share SSRF, input, credential and quota checks an
  const saved:Session[]=[];
  const encrypted:string[]=[];
  let integrationRow: Record<string, unknown> | undefined;
+ const knowledgeRows: { id: string; owner: string; payload: Record<string, unknown> }[] = [];
  runtime.__qaPool={query:async(sql:string,values:unknown[]=[])=>{
   if(sql.startsWith("insert into qa_integration_connections")){
    integrationRow={id:"jira-connection-id",owner_id:values[0],provider:values[1],external_account_id:values[2],display_name:values[3],ciphertext:values[4],config:JSON.parse(String(values[5]))};
    return {rows:[{id:"jira-connection-id"}],rowCount:1};
   }
   if(sql.includes("from qa_integration_connections"))return {rows:integrationRow&&integrationRow.owner_id===values[0]&&integrationRow.provider===values[1]?[integrationRow]:[],rowCount:1};
+  if(sql.includes("from qa_knowledge_bases"))return {rows:knowledgeRows.filter((row)=>row.id===values[0]&&row.owner===values[1]).map((row)=>({payload:row.payload})),rowCount:1};
   if(sql.includes("count(*) filter")&&sql.includes("runs_today"))return {rows:[{runs_today:today,active_runs:active}],rowCount:1};
   if(sql.includes("insert into qa_sessions"))saved.push(JSON.parse(values[12] as string));
   if(sql.includes("insert into qa_run_credentials"))encrypted.push(values[2] as string);
@@ -62,6 +64,17 @@ test("composer and impact runs share SSRF, input, credential and quota checks an
   const disabled = await startOwnedRun("owner", { prompt: "https://93.184.216.34", jira: { retestKnown: false, autoFile: false } });
   assert.equal(disabled.jira, undefined);
   await assert.rejects(() => startOwnedRun("another-owner", { prompt: "https://93.184.216.34", jira: { retestKnown: true } }), /Connect your Jira account/);
+  // A knowledge base is attached by ID, owner-checked, and frozen into the run.
+  const kbId = "e".repeat(32);
+  knowledgeRows.push({ id: kbId, owner: "owner", payload: { id: kbId, name: "Store", description: "", appUrl: "", revision: 3, createdAt: 1, updatedAt: 2, sections: { businessRules: "Totals include delivery." }, requirements: [{ id: "REQ-1", text: "Cart totals add up.", source: "", status: "approved", priority: "high" }] } });
+  const informed = await startOwnedRun("owner", { prompt: "https://93.184.216.34", knowledgeBaseId: kbId });
+  assert.equal(informed.knowledge?.revision, 3);
+  assert.deepEqual(informed.knowledge?.requirementIds, ["REQ-1"]);
+  assert.match(informed.knowledge?.content ?? "", /\[REQ-1\] \(approved, high priority\) Cart totals add up\.[\s\S]*## Business rules\nTotals include delivery\./);
+  assert.deepEqual(saved.at(-1)?.knowledge, informed.knowledge);
+  assert.equal(unlinked.knowledge, undefined);
+  await assert.rejects(() => startOwnedRun("another-owner", { prompt: "https://93.184.216.34", knowledgeBaseId: kbId }), (error: unknown) => error instanceof RunRequestError && error.status === 404 && /no longer exists/.test(error.message));
+  await blocked({ prompt: "https://93.184.216.34", knowledgeBaseId: 42 }, /by its ID/);
  }finally{
   runtime.__qaPool=previousPool;
   for(const [key,value]of Object.entries(previousEnv)){if(value===undefined)delete process.env[key];else process.env[key]=value;}

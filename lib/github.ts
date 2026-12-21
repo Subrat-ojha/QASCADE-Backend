@@ -11,7 +11,10 @@ const CONFIG = /(?:^|\/)(?:package\.json|(?:tsconfig|jsconfig)(?:\.[^/]+)?\.json
 const EXCLUDED = /(?:^|\/)(?:node_modules|vendor|dist|build|coverage|\.next|\.git)(?:\/|$)/;
 
 type Dependencies = { store: typeof integrationStore; fetch: typeof fetch; env: NodeJS.ProcessEnv; now: () => number };
-type Token = { accessToken: string; refreshToken?: string; expiresAt?: number; refreshExpiresAt?: number };
+/** `kind: "pat"` marks a user-supplied fine-grained personal access token; absent means a GitHub App user token. */
+type Token = { accessToken: string; kind?: "pat"; refreshToken?: string; expiresAt?: number; refreshExpiresAt?: number };
+// Fine-grained tokens only: classic tokens (ghp_) cannot be limited to read-only repository access.
+const PERSONAL_TOKEN = /^github_pat_[A-Za-z0-9_]{22,251}$/;
 type GithubConfig = { repositories: string[] };
 type Installation = { id: number; app_slug: string; permissions: Record<string, string>; suspended_at?: string | null };
 type ApiPull = { number: number; title: string; body?: string | null; changed_files?: number; head: { sha: string; repo: { full_name: string } | null }; base: { sha: string; repo: { full_name: string } } };
@@ -108,7 +111,7 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
           const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : reset > 0 ? Math.max(1, Math.ceil(reset - deps.now() / 1000)) : undefined;
           throw new GithubError(`GitHub API rate limit reached.${seconds ? ` Try again in ${seconds} seconds.` : " Try again later."}`, 429);
         }
-        if (response.status === 403) throw new GithubError("GitHub denied access. Check the GitHub App installation, repository selection, and organization authorization.", 403);
+        if (response.status === 403) throw new GithubError("GitHub denied access. Check the token's or GitHub App's repository access, repository selection, and organization authorization.", 403);
         if (response.status === 404) throw new GithubError("GitHub resource was not found or your account cannot access it.", 404);
         throw new GithubError(`GitHub API request failed (HTTP ${response.status}).`, response.status >= 500 ? 502 : response.status);
       }
@@ -188,17 +191,46 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
     finally { if (refreshes.get(ownerId) === refresh) refreshes.delete(ownerId); }
   }
   async function getGithubConnection(ownerId: string): Promise<GithubConnection> {
+    // Any user can connect with their own token once credentials can be encrypted;
+    // the operator-registered GitHub App is an optional second method.
+    if ((deps.env.INTEGRATIONS_KEY?.length ?? 0) < 32) return { configured: false, appConfigured: false, connected: false };
     let installationUrl: string | undefined;
-    let configured = true;
-    try { installationUrl = settings().installationUrl; } catch (error) { if (!(error instanceof GithubError)) throw error; configured = false; }
-    if ((deps.env.INTEGRATIONS_KEY?.length ?? 0) < 32) return { configured: false, connected: false };
+    let appConfigured = true;
+    try { installationUrl = settings().installationUrl; } catch (error) { if (!(error instanceof GithubError)) throw error; appConfigured = false; }
     let stored;
     try { stored = await deps.store.get<Token, GithubConfig>(ownerId, "github"); }
     catch (error) {
-      if (error instanceof IntegrationError && error.status === 409) return { configured, connected: false, recoveryRequired: true, ...(installationUrl && { installationUrl }) };
+      if (error instanceof IntegrationError && error.status === 409) return { configured: true, appConfigured, connected: false, recoveryRequired: true, ...(installationUrl && { installationUrl }) };
       throw error;
     }
-    return { configured, connected: !!stored, ...(installationUrl && { installationUrl }), ...(stored && { connectionId: stored.id, login: stored.displayName, repositories: stored.config.repositories }) };
+    return { configured: true, appConfigured, connected: !!stored, ...(installationUrl && { installationUrl }), ...(stored && { connectionId: stored.id, login: stored.displayName, repositories: stored.config.repositories, method: stored.credentials.kind === "pat" ? "token" as const : "app" as const }) };
+  }
+  /** Connect with the user's own fine-grained personal access token (no operator GitHub App needed). */
+  async function saveGithubToken(ownerId: string, input: unknown): Promise<GithubConnection> {
+    if ((deps.env.INTEGRATIONS_KEY?.length ?? 0) < 32) throw new GithubError("Set INTEGRATIONS_KEY to at least 32 characters to securely connect GitHub.", 503);
+    const raw = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>).token : undefined;
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (/^gh[opsur]_/.test(value)) throw new GithubError("Use a fine-grained personal access token (it starts with github_pat_). Classic tokens cannot be limited to read-only repository access.");
+    if (!PERSONAL_TOKEN.test(value)) throw new GithubError("Enter a GitHub fine-grained personal access token. It starts with github_pat_.");
+    // The same one-use attempt as OAuth: a disconnect during validation cancels this save.
+    const state = await deps.store.beginState(ownerId, "github", "/settings?tab=integrations");
+    await deps.store.consumeState(ownerId, "github", state);
+    try {
+      const { data: user } = await api<{ id: number; login: string }>(value, "/user");
+      if (!Number.isSafeInteger(user.id) || user.id <= 0 || typeof user.login !== "string" || !user.login) throw new GithubError("GitHub did not return a valid account identity.", 502);
+      const available = await tokenRepositories(value);
+      const previous = await deps.store.get<Token, GithubConfig>(ownerId, "github").catch((error: unknown) => {
+        if (error instanceof IntegrationError && error.status === 409) return null;
+        throw error;
+      });
+      const repositories = previous?.externalAccountId === String(user.id) ? available.filter((repo) => selected(previous.config, repo.fullName)).map((repo) => repo.fullName) : [];
+      await deps.store.save(ownerId, "github", { externalAccountId: String(user.id), displayName: user.login, credentials: { accessToken: value, kind: "pat" } satisfies Token, config: { repositories } }, state);
+    } catch (error) {
+      if (error instanceof GithubError && error.status === 401) throw new GithubError("GitHub rejected this token. Check that it is active and not expired.", 400);
+      if (error instanceof IntegrationError && !(error instanceof GithubError)) throw new GithubError(error.message, error.status);
+      throw error;
+    }
+    return getGithubConnection(ownerId);
   }
   async function beginGithubConnect(ownerId: string, returnTo = "/change-impact"): Promise<string> {
     const config = settings();
@@ -241,6 +273,11 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
       if (!(error instanceof IntegrationError) || error.status !== 409) throw error;
       await deps.store.reset(ownerId, "github");
       return { disconnected: true as const, warning: "Unreadable local GitHub credentials were removed. Remote revocation could not be confirmed; check your GitHub authorizations." };
+    }
+    if (stored?.credentials.kind === "pat") {
+      // Personal access tokens can only be revoked by their owner in GitHub settings.
+      await deps.store.remove(ownerId, "github", stored.credentials);
+      return { disconnected: true as const, warning: "The token was removed from QASCADE. Delete it in GitHub (Settings → Developer settings → Personal access tokens) to revoke it everywhere." };
     }
     if (stored?.credentials.expiresAt && stored.credentials.expiresAt <= deps.now() + 60_000 && stored.credentials.refreshToken) {
       await loadToken(ownerId);
@@ -322,10 +359,24 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
     }
     return [...repositories.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
+  /** Repositories a fine-grained token can read; the token owner chose them when creating it. */
+  async function tokenRepositories(token: string, signal?: AbortSignal): Promise<GithubRepository[]> {
+    const result = await pages<{ full_name: string; private: boolean; default_branch: string }>(token, "/user/repos?sort=full_name", 10, signal);
+    if (result.more) throw new GithubError("This token can access more than 1,000 repositories. Limit it to the repositories QASCADE should analyze.", 413);
+    const repositories = new Map<string, GithubRepository>();
+    for (const repo of result.items) {
+      const fullName = validateGithubRepository(repo.full_name);
+      repositories.set(fullName.toLowerCase(), { fullName, private: repo.private === true, defaultBranch: repo.default_branch });
+    }
+    return [...repositories.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+  function availableRepositories(credentials: Token, token: string, signal?: AbortSignal) {
+    return credentials.kind === "pat" ? tokenRepositories(token, signal) : appRepositories(token, signal);
+  }
   async function listGithubRepositories(ownerId: string, signal?: AbortSignal, all = false): Promise<GithubRepository[]> {
     const token = await loadToken(ownerId);
-    const repositories = await appRepositories(token, signal);
     const stored = await connection(ownerId);
+    const repositories = await availableRepositories(stored.credentials, token, signal);
     return all ? repositories : repositories.filter((repo) => selected(stored.config, repo.fullName));
   }
   async function configureGithubRepositories(ownerId: string, input: unknown): Promise<GithubConnection> {
@@ -334,9 +385,9 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
     const token = await loadToken(ownerId);
     const stored = await connection(ownerId);
     if (stored.credentials.accessToken !== token) throw new GithubError("The GitHub connection changed. Choose repositories again.", 409);
-    const available = await appRepositories(token);
+    const available = await availableRepositories(stored.credentials, token);
     const repositories = available.filter((repo) => requested.has(repo.fullName.toLowerCase())).map((repo) => repo.fullName);
-    if (repositories.length !== requested.size) throw new GithubError("One or more repositories are not accessible through your GitHub App installations.", 403);
+    if (repositories.length !== requested.size) throw new GithubError(`One or more repositories are not accessible through your ${stored.credentials.kind === "pat" ? "access token" : "GitHub App installations"}.`, 403);
     const current = await connection(ownerId);
     if (current.id !== stored.id) throw new GithubError("The GitHub connection changed. Choose repositories again.", 409);
     await deps.store.updateConfig(ownerId, "github", { repositories }, stored.credentials);
@@ -468,7 +519,7 @@ export function createGithubIntegration(overrides: Partial<Dependencies> = {}) {
     if (current.head.sha !== summary.headSha || current.base.sha !== summary.baseSha) throw new GithubError("The pull request changed while its evidence was being read. Analyze it again.", 409);
     return { ...summary, repository, body: pull.body ?? "", files, sources, warnings: [...new Set(warnings)], ...(headUrl && { headUrl }), ...(baseUrl && { baseUrl }) };
   }
-  return { getGithubConnection, beginGithubConnect, finishGithubConnect, disconnectGithub, listGithubRepositories, configureGithubRepositories, listGithubPulls, getGithubPull, fetchPullSnapshot };
+  return { getGithubConnection, beginGithubConnect, finishGithubConnect, saveGithubToken, disconnectGithub, listGithubRepositories, configureGithubRepositories, listGithubPulls, getGithubPull, fetchPullSnapshot };
 }
 
-export const { getGithubConnection, beginGithubConnect, finishGithubConnect, disconnectGithub, listGithubRepositories, configureGithubRepositories, listGithubPulls, getGithubPull, fetchPullSnapshot } = createGithubIntegration();
+export const { getGithubConnection, beginGithubConnect, finishGithubConnect, saveGithubToken, disconnectGithub, listGithubRepositories, configureGithubRepositories, listGithubPulls, getGithubPull, fetchPullSnapshot } = createGithubIntegration();

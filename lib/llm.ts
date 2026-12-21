@@ -10,8 +10,11 @@ export type ChatMessage = {
   tool_call_id?: string;
 };
 
-const BASE_URL = process.env.LLM_BASE_URL || "https://opencode.ai/inference/go/openai/v1";
-const MODEL = process.env.LLM_MODEL || "glm-5.3-flash";
+// Any OpenAI-compatible provider (IBaseIQ, OpenCode Go, ...), chosen by LLM_BASE_URL and LLM_MODEL.
+const BASE_URL = (process.env.LLM_BASE_URL || "https://iq.ibaseit.com/llm/v1").replace(/\/+$/, "");
+const MODEL = process.env.LLM_MODEL || "coder-fast";
+// OpenCode Go requires a per-session header; other providers do not get it.
+const OPENCODE = /(^|\.)opencode\.ai$/i.test(new URL(BASE_URL).hostname);
 
 export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, calls: 0 });
 
@@ -32,9 +35,9 @@ export async function chat(
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.LLM_API_KEY}`,
         "User-Agent": "qa-agent/0.1",
-        "x-opencode-session": `ses_${sessionId}`,
+        ...(OPENCODE && { "x-opencode-session": `ses_${sessionId}` }),
       },
-      body: JSON.stringify({ model: MODEL, messages, tools, ...(options?.maxTokens !== undefined && { max_tokens: options.maxTokens }) }),
+      body: JSON.stringify({ model: MODEL, messages, ...(tools.length > 0 && { tools }), ...(options?.maxTokens !== undefined && { max_tokens: options.maxTokens }) }),
     });
     if (res.ok) {
       const data = await res.json();

@@ -13,7 +13,11 @@ test("bounded discovery requests retain session identity and account for provide
     const usage = emptyUsage();
     const result = await chat([{ role: "user", content: "Propose from observed states only" }], [], "bounded-discovery", new AbortController().signal, usage, { maxTokens: 64 });
     assert.equal(captured[0].body.max_tokens, 64);
-    assert.equal(captured[0].headers.get("x-opencode-session"), "ses_bounded-discovery");
+    // An empty tools list is omitted: several OpenAI-compatible providers reject `tools: []`.
+    assert.equal(Object.hasOwn(captured[0].body, "tools"), false);
+    // The default provider is IBaseIQ, which does not get the OpenCode-only session header.
+    assert.equal(captured[0].headers.get("x-opencode-session"), null);
+    assert.equal(captured[0].body.model, process.env.LLM_MODEL || "coder-fast");
     assert.deepEqual(usage, { input: 40, output: 8, calls: 1 });
     assert.equal(result.content, "Observed candidate");
     await chat([{ role: "user", content: "Existing caller" }], [], "existing", new AbortController().signal);

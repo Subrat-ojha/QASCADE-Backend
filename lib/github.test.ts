@@ -30,6 +30,9 @@ function fixture(handler?: Handler) {
     installationHandler: undefined as Handler | undefined,
     exchangeHandler: undefined as Handler | undefined,
     revokeHandler: undefined as Handler | undefined,
+    identityHandler: undefined as Handler | undefined,
+    userRepositories: [{ full_name: "team/app", private: true, default_branch: "main" }],
+    userRepositoriesHandler: undefined as Handler | undefined,
   };
   const db = (async (sql: string, values: unknown[] = []) => {
     const rows: unknown[] = [];
@@ -83,7 +86,8 @@ function fixture(handler?: Handler) {
     const url = input instanceof Request ? new URL(input.url) : new URL(input);
     calls.push({ url, init });
     if (url.href === "https://github.com/login/oauth/access_token") return provider.exchangeHandler ? provider.exchangeHandler(url, init) : Response.json(provider.token);
-    if (url.pathname === "/user") return Response.json(provider.identity);
+    if (url.pathname === "/user") return provider.identityHandler ? provider.identityHandler(url, init) : Response.json(provider.identity);
+    if (url.pathname === "/user/repos") return provider.userRepositoriesHandler ? provider.userRepositoriesHandler(url, init) : Response.json(provider.userRepositories);
     if (url.pathname === "/user/installations") return provider.installationHandler ? provider.installationHandler(url, init) : Response.json({ total_count: provider.installations.length, installations: provider.installations });
     if (/^\/user\/installations\/\d+\/repositories$/.test(url.pathname)) return provider.installationHandler ? provider.installationHandler(url, init) : Response.json({ total_count: provider.repositories.length, repositories: provider.repositories });
     if (url.pathname === "/applications/client-id/token") return provider.revokeHandler ? provider.revokeHandler(url, init) : new Response(null, { status: 204 });
@@ -132,7 +136,7 @@ test("GitHub App OAuth uses fixed callbacks, PKCE, owner binding, encrypted cred
   assert.equal(exchange.get("redirect_uri"), "https://qa.example/api/integrations/github/callback");
   assert.ok(!f.connections.get("alice")!.ciphertext.includes(TOKEN));
   const status = await f.integration.getGithubConnection("alice");
-  assert.deepEqual(status, { configured: true, connected: true, connectionId: f.connections.get("alice")!.id, login: "octocat", repositories: [], installationUrl: "https://github.com/apps/qascade-test/installations/new" });
+  assert.deepEqual(status, { configured: true, appConfigured: true, connected: true, connectionId: f.connections.get("alice")!.id, login: "octocat", repositories: [], method: "app", installationUrl: "https://github.com/apps/qascade-test/installations/new" });
   assert.ok(!JSON.stringify(status).includes(TOKEN));
   assert.equal((await f.integration.getGithubConnection("bob")).connected, false);
   await assert.rejects(f.integration.listGithubRepositories("bob"), /Connect your GitHub account/);
@@ -448,7 +452,8 @@ test("unreadable GitHub credentials can be replaced or reset and missing App con
   const unconfigured = fixture();
   await unconfigured.connect("alice", []);
   delete unconfigured.env.GITHUB_CLIENT_ID;
-  assert.deepEqual(await unconfigured.integration.getGithubConnection("alice"), { configured: false, connected: true, connectionId: "connection-1", login: "octocat", repositories: [] });
+  // Personal tokens keep GitHub connectable; only the App method becomes unavailable.
+  assert.deepEqual(await unconfigured.integration.getGithubConnection("alice"), { configured: true, appConfigured: false, connected: true, connectionId: "connection-1", login: "octocat", repositories: [], method: "app" });
   const before = unconfigured.calls.length;
   const removed = await unconfigured.integration.disconnectGithub("alice");
   assert.match(removed.warning!, /no longer configured/);
@@ -571,4 +576,74 @@ test("repository selection validation cannot overwrite a reconnect to the same G
   };
   await assert.rejects(f.integration.configureGithubRepositories("alice", ["team/app"]), /integration changed/);
   assert.deepEqual((await f.integration.getGithubConnection("alice")).repositories, []);
+});
+
+const PAT = "github_pat_11ABCDEFG0personalTokenNeverReturned_0123456789abcdef";
+function withoutApp(env: NodeJS.ProcessEnv) { delete env.GITHUB_CLIENT_ID; delete env.GITHUB_CLIENT_SECRET; delete env.GITHUB_APP_SLUG; }
+
+test("fine-grained personal tokens connect without a GitHub App, stay encrypted, and limit selection to the token's repositories", async () => {
+  const f = fixture((url, init) => {
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${PAT}`);
+    if (url.pathname === "/repos/team/app/pulls") return Response.json([pull]);
+    throw new Error(`Unexpected test network request: ${url.href}`);
+  });
+  withoutApp(f.env);
+  assert.deepEqual(await f.integration.getGithubConnection("alice"), { configured: true, appConfigured: false, connected: false });
+  const connected = await f.integration.saveGithubToken("alice", { token: `  ${PAT}  ` });
+  assert.equal(connected.connected, true);
+  assert.equal(connected.method, "token");
+  assert.equal(connected.login, "octocat");
+  assert.deepEqual(connected.repositories, []);
+  assert.ok(!f.connections.get("alice")!.ciphertext.includes(PAT));
+  assert.equal(new Headers(f.calls.find((call) => call.url.pathname === "/user")!.init?.headers).get("Authorization"), `Bearer ${PAT}`);
+  assert.ok(f.calls.every((call) => !call.url.pathname.startsWith("/user/installations") && call.url.href !== "https://github.com/login/oauth/access_token"));
+  assert.deepEqual((await f.integration.listGithubRepositories("alice", undefined, true)).map((repo) => repo.fullName), ["team/app"]);
+  await assert.rejects(f.integration.configureGithubRepositories("alice", ["contributor/app"]), (error: unknown) => error instanceof GithubError && error.status === 403 && /access token/.test(error.message));
+  await f.integration.configureGithubRepositories("alice", ["team/app"]);
+  assert.equal((await f.integration.listGithubPulls("alice", "team/app"))[0].number, 7);
+  await assert.rejects(f.integration.listGithubPulls("alice", "contributor/app"), /Select this repository/);
+  // Replacing the token for the same GitHub account keeps the existing selection.
+  await f.integration.saveGithubToken("alice", { token: `${PAT}x` });
+  assert.deepEqual((await f.integration.getGithubConnection("alice")).repositories, ["team/app"]);
+  assert.equal((await f.integration.getGithubConnection("bob")).connected, false);
+});
+
+test("classic, malformed, rejected and unencryptable personal tokens are refused before anything is saved", async () => {
+  const f = fixture();
+  for (const input of [{ token: "ghp_classicTokenWithWriteScopes0123456789" }, { token: "gho_oauthToken0123456789012345" }, { token: "not-a-token" }, { token: "" }, { token: 42 }, null, ["github_pat_x"], { token: `${PAT}\nInjected: header` }]) {
+    await assert.rejects(f.integration.saveGithubToken("alice", input), GithubError);
+  }
+  await assert.rejects(f.integration.saveGithubToken("alice", { token: "ghp_classicTokenWithWriteScopes0123456789" }), /fine-grained/);
+  assert.equal(f.calls.length, 0);
+  f.provider.identityHandler = () => new Response("bad credentials", { status: 401 });
+  await assert.rejects(f.integration.saveGithubToken("alice", { token: PAT }), (error: unknown) => error instanceof GithubError && /rejected this token/.test(error.message) && !error.message.includes(PAT));
+  f.provider.identityHandler = undefined;
+  f.provider.userRepositoriesHandler = () => new Response(JSON.stringify([]), { headers: { link: '<https://api.github.com/user/repos?page=2>; rel="next"' } });
+  await assert.rejects(f.integration.saveGithubToken("alice", { token: PAT }), /more than 1,000 repositories/);
+  assert.equal(f.connections.size, 0);
+  f.env.INTEGRATIONS_KEY = "";
+  const before = f.calls.length;
+  await assert.rejects(f.integration.saveGithubToken("alice", { token: PAT }), /INTEGRATIONS_KEY/);
+  assert.equal(f.calls.length, before);
+});
+
+test("disconnecting a personal token removes it locally and never calls the App revocation endpoint", async () => {
+  const f = fixture();
+  await f.integration.saveGithubToken("alice", { token: PAT });
+  await f.connect("bob", []);
+  const result = await f.integration.disconnectGithub("alice");
+  assert.match(result.warning!, /Delete it in GitHub/);
+  assert.equal(f.connections.has("alice"), false);
+  assert.equal(f.connections.has("bob"), true);
+  assert.ok(f.calls.every((call) => call.url.pathname !== "/applications/client-id/token"));
+});
+
+test("a disconnect while a personal token is being validated cannot recreate the connection", async () => {
+  const f = fixture();
+  f.provider.identityHandler = async () => {
+    await f.integration.disconnectGithub("alice");
+    return Response.json(f.provider.identity);
+  };
+  await assert.rejects(f.integration.saveGithubToken("alice", { token: PAT }), /disconnected or changed/);
+  assert.equal(f.connections.has("alice"), false);
 });

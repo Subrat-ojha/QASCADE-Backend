@@ -3,8 +3,7 @@
 import { Fragment, Suspense, useEffect, useState, type MouseEventHandler, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-  ArrowUpRight, Bug, ChevronsUpDown, CircleHelp, Compass, GitCompareArrows, LayoutDashboard, ListChecks, LogOut, Moon, PlayCircle,
+import { BookOpen, ArrowUpRight, Bug, ChevronsUpDown, CircleHelp, Compass, GitCompareArrows, LayoutDashboard, ListChecks, LogOut, Moon, PlayCircle,
   Plus, Radio, RefreshCw, Search, SearchCode, Settings, ShieldCheck, Sun, Workflow, type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -39,6 +38,7 @@ const WORKSPACE: Page[] = [
   { href: "/change-impact", label: "Change Impact", icon: GitCompareArrows, hint: "Analyze pull requests and verify affected journeys" },
   { href: "/scenario-discovery", label: "Scenario Discovery", icon: Compass, hint: "Explore states and review evidence-linked scenarios" },
   { href: "/regression-suites", label: "Regression Suite", icon: Workflow, hint: "Saved assertions, scheduled checks and run history" },
+  { href: "/knowledge", label: "Knowledge", icon: BookOpen, hint: "Requirements, rules and workflows agents test against" },
 ];
 const MORE: Page[] = [
   { href: "/executions", label: "Executions", icon: PlayCircle, hint: "Run history and logs" },
