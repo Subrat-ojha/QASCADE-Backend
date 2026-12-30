@@ -9,6 +9,19 @@ import { EmptyState } from "./components/ui/Primitives";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+export function NoAgentSession({ run }: { run: Session }) {
+  const review = run.strategy?.review;
+  if (run.status === "running") {
+    return review === "waiting"
+      ? <EmptyState icon={Monitor} title="Waiting for your approval" body="Open Review & approve to start testing. Only the initial site inspection has run." />
+      : <EmptyState icon={Monitor} title="Agent queued" body="The browser preview will appear when this agent starts." />;
+  }
+  if (review === "expired" || review === "waiting") {
+    return <EmptyState icon={Monitor} title={review === "expired" ? "Approval time expired" : "Run ended before approval was confirmed"} body="No test agents started. Choose Reuse brief to start a new run." />;
+  }
+  return <EmptyState icon={Monitor} title="No agent session recorded" body="There is no browser preview or recording for this agent." />;
+}
+
 /** `fill` sizes the preview to its parent's height instead of the media's natural height. */
 export default function RunMedia({ session, fill = false }: { session: Session; fill?: boolean }) {
   const [frame, setFrame] = useState<{ id: string; url: string } | null>(null);

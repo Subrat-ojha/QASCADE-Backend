@@ -266,7 +266,7 @@ QASCADE did **not** turn the suite green. It linked the failed case to evidence 
 - Not deterministic replay; the browser is re-executed.
 - Not recorded network replay.
 - Not instrumented code coverage.
-- Not pixel comparison.
+- Visual regression highlights changed pixels separately from functional verdicts.
 - Not automatic assertion healing.
 - Not a full API/mobile/native test platform.
 - Model/browser variability can still produce flaky or blocked results.

@@ -245,7 +245,7 @@ A unique delivery claim is inserted per session/connection/event before posting.
 
 ### D53. How are Jira credentials handled?
 
-Each user stores their own token encrypted. Jira requests require an allowed Atlassian HTTPS host, DNS validation, redirect rejection, bounded timeouts and Basic auth constructed server-side. Tokens never enter issue text or model context.
+Jira REST and Jira MCP use separate per-user Atlassian OAuth grants encrypted on the server. Tokens never enter issue text or model context. The selected ticket summary and description are sent to the model as untrusted reference data.
 
 ### D54. How are CI tokens protected?
 

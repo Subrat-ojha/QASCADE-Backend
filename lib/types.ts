@@ -1,4 +1,5 @@
 import type { RunKnowledge } from "./knowledge-model";
+import type { QaMemory } from "./qa-memory";
 import type { DiscoveryConfig } from "./scenario-types";
 
 export type Severity = "critical" | "high" | "medium" | "low";
@@ -31,6 +32,16 @@ export type TestCase = {
   completedAt?: number;
   notes?: string;
   bugIds?: number[];
+  visualCheckpoint?: string;
+  qa?: {
+    technique: string;
+    impact: 1 | 2 | 3;
+    likelihood: 1 | 2 | 3;
+    risk: string;
+    oracle: string;
+    requirementIds: string[];
+    followUpOf?: string;
+  };
 };
 
 export type Bug = {
@@ -46,6 +57,14 @@ export type Bug = {
   replay?: { kind: "reproduction" | "context"; segments: ReplaySegment[] };
   sourceSessionId?: string;
   sourceWorker?: string;
+  businessImpact?: string;
+  causeHypothesis?: string;
+  verification?: {
+    status: "reproduced" | "not_reproduced" | "inconclusive";
+    workerId: string;
+    notes: string;
+    screenshot?: string;
+  };
   /** Key of the known Jira issue this finding re-confirms (from report_bug known_issue); such findings are never filed again. */
   jiraKey?: string;
 };
@@ -53,6 +72,15 @@ export type Bug = {
 export type SessionEvent = { at: number; workerId?: string; workerName?: string } & (
   | { type: "message"; text: string }
   | { type: "step"; label: string; ok: boolean; detail?: string; screenshot?: string }
+  | {
+      type: "trace";
+      phase: "request" | "knowledge" | "discovery" | "planning" | "worker" | "model" | "browser" | "consolidation";
+      status: "started" | "completed" | "failed" | "stopped" | "skipped";
+      text: string;
+      detail?: string;
+      durationMs?: number;
+      usage?: Pick<TokenUsage, "input" | "output">;
+    }
   | { type: "bug"; bugId: number }
   | { type: "error"; text: string }
   | { type: "guidance"; text: string }
@@ -129,6 +157,8 @@ export type JiraRunSync = {
 export type JiraRunConfig = {
   retestKnown: boolean;
   autoFile: boolean;
+  cloudId?: string;
+  reference?: { key: string; summary: string; description: string };
   connectionId?: string;
   baseUrl?: string;
   projectKey?: string;
@@ -149,6 +179,9 @@ export type FindingSummary = Bug & {
 };
 
 export type WorkerSummary = {
+  /** Response only: a planned agent may never have created its own session. */
+  hasSession?: boolean;
+  verification?: boolean;
   id: string;
   name: string;
   scope?: string;
@@ -178,6 +211,16 @@ export type Session = {
   workerName?: string;
   testCases?: TestCase[];
   workers?: WorkerSummary[];
+  reviewStrategy?: boolean;
+  memory?: QaMemory;
+  strategy?: {
+    domain: string;
+    questions: string[];
+    answers?: string;
+    review?: "waiting" | "approved" | "expired";
+    reviewUntil?: number;
+    exclusions: string[];
+  };
   /** Approved assertions retain their identities across reruns; never re-planned. */
   executionPlan?: { kind: "change-impact" | "regression-suite" | "scenario-discovery"; sourceId: string; tests: Pick<TestCase, "id" | "title">[]; discoveryPolicy?: DiscoveryConfig };
   suiteRun?: { suiteId: string; executionId: string; suiteRevision: number };
@@ -204,7 +247,7 @@ export type Session = {
   cost?: number;
 };
 
-export type SessionSummary = Pick<Session, "id" | "prompt" | "status" | "createdAt"> & {
+export type SessionSummary = Pick<Session, "id" | "prompt" | "status" | "createdAt" | "suiteRun" | "scenarioDiscoveryId"> & {
   bugs: number;
   workerCount: number;
   activeWorkers: number;

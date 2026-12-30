@@ -26,6 +26,7 @@ export async function analyzeConnectedPull(ownerId: string, input: Record<string
   if (!process.env.LLM_API_KEY) throw new RunRequestError("Configure LLM_API_KEY to enable semantic change-impact analysis.");
   const applicationUrl = await deploymentUrl(input.applicationUrl);
   const impact = await createImpact(ownerId, input.repository, input.pullNumber);
+  if (applicationUrl) impact.applicationOrigin = new URL(applicationUrl).origin;
   try {
     const snapshot = await fetchPullSnapshot(ownerId, impact.repository, impact.pullNumber, signal);
     Object.assign(impact, { title: snapshot.title, url: snapshot.url, headSha: snapshot.headSha, baseSha: snapshot.baseSha, headUrl: snapshot.headUrl ?? applicationUrl, baseUrl: snapshot.baseUrl });

@@ -8,7 +8,7 @@ import { cn } from "cn";
 import type { Session, SessionStatus } from "@/lib/types";
 import { useSession, useWorkspace } from "./data";
 import { artifactUrl, countCases, findingKey, formatCost, formatDate, formatDuration, formatTokens, relativeTime, runCostParts, runHref, runTitle, targetLabel } from "./format";
-import RunMedia from "./RunMedia";
+import RunMedia, { NoAgentSession } from "./RunMedia";
 import { StatusBadge } from "./components/ui/Badge";
 import { EmptyState, KeyValue, PageHeader } from "./components/ui/Primitives";
 import { Drawer } from "./components/ui/Overlay";
@@ -173,7 +173,7 @@ function ExecutionDrawer({ id, tab, setTab, onClose }: { id: string | null; tab:
                 {worker.scope && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{worker.scope}</p>}
                 <p className="mt-2 text-xs text-muted-foreground">{worker.testCases.length} cases · {worker.bugs} findings</p>
                 {worker.summary && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{worker.summary}</p>}
-                {worker.status !== "queued" && <div className="mt-2 flex gap-1"><Button variant="ghost" size="xs" onClick={() => setTab("recording")}><Film />Recordings</Button>{worker.status !== "running" && <Button variant="ghost" size="xs" asChild><a href={artifactUrl(worker.id, "report.md")} download><Download />Agent report</a></Button>}</div>}
+                {worker.hasSession && <div className="mt-2 flex gap-1"><Button variant="ghost" size="xs" onClick={() => setTab("recording")}><Film />Recordings</Button>{worker.status !== "running" && <Button variant="ghost" size="xs" asChild><a href={artifactUrl(worker.id, "report.md")} download><Download />Agent report</a></Button>}</div>}
               </li>
             ))}</ul> : <p className="text-sm text-muted-foreground">{session.status === "running" ? "The agent plan is being prepared." : "No agents were planned."}</p>}
           </Section>}
@@ -192,7 +192,7 @@ function ExecutionDrawer({ id, tab, setTab, onClose }: { id: string | null; tab:
             {session.events.map((event, index) => (
               <div key={`${event.at}-${index}`}>
                 <div className="flex gap-3 text-neutral-500"><span>{formatDate(event.at)}</span><span>{event.workerName ?? event.workerId ?? "Session"}</span><span className={event.type === "error" ? "text-red-400" : event.type === "guidance" ? "text-violet-400" : "text-sky-400"}>{event.type}</span></div>
-                <div className={event.type === "error" ? "break-words whitespace-pre-wrap text-red-300" : "break-words whitespace-pre-wrap text-neutral-200"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "guidance" ? `You: ${event.text}` : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-blue-300 hover:underline">Reported finding {findingKey(session.parentId ?? session.id, event.bugId)}</Link>}</div>
+                <div className={event.type === "error" ? "break-words whitespace-pre-wrap text-red-300" : "break-words whitespace-pre-wrap text-neutral-200"}>{event.type === "message" || event.type === "error" ? event.text : event.type === "guidance" ? `You: ${event.text}` : event.type === "step" ? `${event.label}${event.detail ? `\n${event.detail}` : ""}` : event.type === "trace" ? `${event.phase.toUpperCase()} · ${event.status}: ${event.text}${event.detail ? `\n${event.detail}` : ""}${event.durationMs !== undefined ? `\nDuration: ${event.durationMs} ms` : ""}${event.usage ? `\nTokens: ${event.usage.input} in / ${event.usage.output} out` : ""}` : <Link href={`/bugs/${encodeURIComponent(session.parentId ?? session.id)}/${event.bugId}`} className="text-blue-300 hover:underline">Reported finding {findingKey(session.parentId ?? session.id, event.bugId)}</Link>}</div>
               </div>
             ))}
           </div>
@@ -206,8 +206,8 @@ function ExecutionRecordings({ session }: { session: Session }) {
   const [selection, setSelection] = useState({ sessionId: session.id, workerId: "" });
   const workers = session.workers;
   const selectedId = selection.sessionId === session.id ? selection.workerId : "";
-  const worker = workers?.find((item) => item.id === selectedId) ?? workers?.find((item) => item.status !== "queued") ?? workers?.[0];
-  const child = useSession(worker && worker.status !== "queued" ? worker.id : null);
+  const worker = workers?.find((item) => item.id === selectedId) ?? workers?.find((item) => item.hasSession) ?? workers?.[0];
+  const child = useSession(worker?.hasSession ? worker.id : null);
   return <div className="space-y-3">
     {!!workers?.length && <div className="grid gap-2">
       <Label>Agent recording</Label>
@@ -216,9 +216,9 @@ function ExecutionRecordings({ session }: { session: Session }) {
         <SelectContent>{workers.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}<span className="text-muted-foreground">· {item.status}</span></SelectItem>)}</SelectContent>
       </Select>
     </div>}
-    {session.videos.length > 0 && <RunMedia session={session} />}
+    {session.videos.length > 0 && <>{workers && <h3 className="text-sm font-medium">Initial site inspection</h3>}<RunMedia session={session} /></>}
     {workers?.length === 0 ? session.videos.length === 0 && <EmptyState icon={Film} title={session.status === "running" ? "Agent plan pending" : "No agent recordings"} />
-      : worker?.status === "queued" ? <EmptyState icon={Film} title="Agent queued" body="No browser has started for this agent." />
+      : worker && !worker.hasSession ? <NoAgentSession run={session} />
       : workers ? child.error ? <ErrorState message={child.error} onRetry={child.refresh} /> : child.session ? <RunMedia key={child.session.id} session={child.session} /> : <LoadingState label="Loading agent recording…" />
       : session.videos.length === 0 && <RunMedia session={session} />}
   </div>;

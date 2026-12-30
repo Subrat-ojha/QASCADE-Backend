@@ -63,6 +63,8 @@ const REQUIREMENT_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
 // Obvious credentials and tokens. Knowledge is copied into model prompts, so secrets must never be stored in it.
 const SECRET = /github_pat_[A-Za-z0-9_]{20,}|\bgh[opsur]_[A-Za-z0-9]{30,}|\bATATT[A-Za-z0-9_\-=]{20,}|\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|\bxox[abpr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
+export const containsCredential = (value: string) => SECRET.test(value);
+
 export const emptySections = (): Record<KnowledgeSectionKey, string> =>
   Object.fromEntries(KNOWLEDGE_SECTIONS.map((section) => [section.key, ""])) as Record<KnowledgeSectionKey, string>;
 
@@ -71,7 +73,7 @@ function text(value: unknown, label: string, max: number, { multiline = false } 
   if (typeof value !== "string") throw new KnowledgeError(`${label} must be text.`);
   const clean = (multiline ? value.replace(/\r\n?/g, "\n") : value.replace(/\s+/g, " ")).replace(/\u0000/g, "").trim();
   if (clean.length > max) throw new KnowledgeError(`${label} is too long (${clean.length.toLocaleString("en-US")} characters; limit ${max.toLocaleString("en-US")}).`);
-  if (SECRET.test(clean)) throw new KnowledgeError(`${label} looks like it contains a password or access token. Remove it: knowledge is shared with the AI model. Add test accounts in the run's Test account panel instead.`);
+  if (containsCredential(clean)) throw new KnowledgeError(`${label} looks like it contains a password or access token. Remove it: knowledge is shared with the AI model. Add test accounts in the run's Test account panel instead.`);
   return clean;
 }
 

@@ -302,11 +302,11 @@ export class Browser {
     return open;
   }
 
-  /** Called after the bug screenshot; hold the observed failure on screen before ending. */
-  async captureReplay(): Promise<Replay> {
+  /** Both original reports and independent checks require fresh, focused browser actions. */
+  consumeReproduction() {
     const markedStart = this.reproductionStart;
     if (markedStart === undefined || this.reproductionActions === 0) {
-      throw new Error("A focused reproduction is required: call begin_reproduction, redo this bug's browser steps, then report_bug. A full-session or context recording cannot be attached as bug evidence.");
+      throw new Error("A focused reproduction is required: call begin_reproduction and redo this bug's browser steps before recording the result.");
     }
     const start = this.reproductionFirstActionAt ?? markedStart;
     const actions = this.reproductionActions;
@@ -315,6 +315,12 @@ export class Browser {
     if (actions > MAX_REPRODUCTION_ACTIONS || elapsed > MAX_REPRODUCTION_MS) {
       throw new Error(`This reproduction is not focused: it spans ${actions} browser actions over ${Math.round(elapsed / 1000)} s, so its clip would mostly show unrelated testing. Call begin_reproduction again, redo only this bug's minimal steps (at most ${MAX_REPRODUCTION_ACTIONS} actions), then call report_bug while the failure is visible.`);
     }
+    return start;
+  }
+
+  /** Called after the bug screenshot; hold the observed failure on screen before ending. */
+  async captureReplay(): Promise<Replay> {
+    const start = this.consumeReproduction();
     const replay: Replay = { kind: "reproduction", segments: [] };
     const postroll = Promise.withResolvers<void>();
     const timer = setTimeout(postroll.resolve, REPLAY_POSTROLL_MS);
@@ -549,10 +555,14 @@ export class Browser {
     return name || ref;
   }
 
-  async screenshot() {
+  async screenshot(checkpoint = false) {
     const name = `shot-${String(++this.shots).padStart(3, "0")}.jpg`;
     try {
-      await this.page.screenshot({ path: path.join(this.dir, name), type: "jpeg", quality: 60, ...(this.discoveryPolicy && { mask: [this.page.locator("input, textarea, [contenteditable=true]")] }) });
+      await this.page.screenshot({
+        path: path.join(this.dir, name), type: "jpeg", quality: checkpoint ? 95 : 60,
+        ...(checkpoint && { animations: "disabled" as const, caret: "hide" as const, timeout: 5000 }),
+        ...((checkpoint || this.discoveryPolicy) && { mask: [this.page.locator("input, textarea, [contenteditable=true]")] }),
+      });
       return name;
     } catch {
       return undefined;

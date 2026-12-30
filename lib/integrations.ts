@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { query } from "./db";
 
-export type IntegrationProvider = "jira" | "github" | "slack";
+export type IntegrationProvider = "jira" | "jira-mcp" | "github" | "slack";
 export type StoredIntegration<Credentials, Config> = {
   id: string; ownerId: string; provider: IntegrationProvider; externalAccountId: string;
   displayName: string; credentials: Credentials; config: Config;
@@ -133,13 +133,13 @@ export function createIntegrationStore(overrides: Partial<Dependencies> = {}) {
     }
     throw new IntegrationError("The integration changed. Reload its settings.", 409);
   }
-  async function beginState(ownerId: string, provider: IntegrationProvider, returnTo = "/settings?tab=integrations"): Promise<string> {
+  async function beginState(ownerId: string, provider: IntegrationProvider, returnTo = "/settings?tab=integrations", clientId?: string): Promise<string> {
     key();
     if (!Object.hasOwn(returnPaths, returnTo)) throw new IntegrationError("Invalid integration return destination.");
     const state = randomBytes(32).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
     await deps.query("delete from qa_integration_oauth_states where (owner_id = $1 and provider = $2) or expires_at <= now()", [ownerId, provider]);
-    await deps.query("insert into qa_integration_oauth_states (state_hash, owner_id, provider, verifier, return_to, expires_at) values ($1, $2, $3, $4, $5, $6)", [hash(state), ownerId, provider, verifier, returnTo, new Date(deps.now() + 10 * 60_000)]);
+    await deps.query("insert into qa_integration_oauth_states (state_hash, owner_id, provider, verifier, return_to, expires_at, client_id) values ($1, $2, $3, $4, $5, $6, $7)", [hash(state), ownerId, provider, verifier, returnTo, new Date(deps.now() + 10 * 60_000), clientId ?? null]);
     return state;
   }
   function validState(state: string) {
@@ -151,11 +151,11 @@ export function createIntegrationStore(overrides: Partial<Dependencies> = {}) {
     if (!rows[0]) throw new IntegrationError("Authorization expired or was already used. Connect again.");
     return rows[0].verifier;
   }
-  async function consumeState(ownerId: string, provider: IntegrationProvider, state: string): Promise<{ verifier: string; returnTo: string }> {
+  async function consumeState(ownerId: string, provider: IntegrationProvider, state: string): Promise<{ verifier: string; returnTo: string; clientId?: string }> {
     validState(state);
-    const { rows } = await deps.query<{ verifier: string; return_to: string }>("update qa_integration_oauth_states set consumed_at = now() where state_hash = $1 and owner_id = $2 and provider = $3 and consumed_at is null and expires_at > now() returning verifier, return_to", [hash(state), ownerId, provider]);
+    const { rows } = await deps.query<{ verifier: string; return_to: string; client_id: string | null }>("update qa_integration_oauth_states set consumed_at = now() where state_hash = $1 and owner_id = $2 and provider = $3 and consumed_at is null and expires_at > now() returning verifier, return_to, client_id", [hash(state), ownerId, provider]);
     if (!rows[0] || !Object.hasOwn(returnPaths, rows[0].return_to)) throw new IntegrationError("Authorization expired or was already used. Connect again.");
-    return { verifier: rows[0].verifier, returnTo: rows[0].return_to };
+    return { verifier: rows[0].verifier, returnTo: rows[0].return_to, ...(rows[0].client_id && { clientId: rows[0].client_id }) };
   }
   return { get, save, updateConfig, updateCredentials, remove, reset, beginState, consumeState, getStateVerifier };
 }

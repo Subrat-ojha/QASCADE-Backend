@@ -29,7 +29,7 @@ export default function ChangeImpact() {
   const pulls = useGithubPulls(repository);
   const [pullChoice, setPullChoice] = useState("");
   const pullNumber = pullChoice || String(pulls.data?.pulls[0]?.number ?? "");
-  const [applicationUrl, setApplicationUrl] = useState("");
+  const [applicationUrl, setApplicationUrl] = useState(params.get("app") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const selectedId = params.get("id");
@@ -67,7 +67,7 @@ export default function ChangeImpact() {
           {!pulls.data?.pulls.length && <option value="">{pulls.loading ? "Loading pull requests…" : "No open pull requests"}</option>}{pulls.data?.pulls.map((pull) => <option key={pull.number} value={String(pull.number)}>#{pull.number} {pull.title}</option>)}
         </select></div></div>
         {pulls.error && <ErrorState message={pulls.error} onRetry={pulls.refresh} />}
-        <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm">Application URL (only if GitHub has no deployment)</summary><div className="mt-3 grid gap-2"><Label htmlFor="impact-application">Application / preview URL</Label><Input id="impact-application" type="url" value={applicationUrl} onChange={(event) => setApplicationUrl(event.target.value)} placeholder="https://preview.example.com" /><p className="text-xs text-muted-foreground">Also helps locate prior runs for this app on the first analysis. Deployment URLs published for the exact PR commits take precedence.</p></div></details>
+        <details open={params.has("app")} className="rounded-md border p-3"><summary className="cursor-pointer text-sm">Application URL</summary><div className="mt-3 grid gap-2"><Label htmlFor="impact-application">Application / preview URL</Label><Input id="impact-application" type="url" value={applicationUrl} onChange={(event) => setApplicationUrl(event.target.value)} placeholder="https://preview.example.com" /><p className="text-xs text-muted-foreground">Links this analysis to the application and its test history. Deployment URLs published for the exact PR commits take precedence for testing.</p></div></details>
         <Button type="submit" disabled={busy || !repository || !pullNumber || pulls.loading}>{busy ? <Loader2 className="animate-spin" /> : <GitPullRequest />}{busy ? "Reading code and selecting tests…" : "Analyze pull request"}</Button>
       </form>}
     </CardContent></Card>}

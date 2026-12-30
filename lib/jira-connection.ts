@@ -1,92 +1,149 @@
-import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
 import { integrationStore, IntegrationError } from "./integrations";
 import type { Session } from "./types";
 
-export type JiraCredentials = { baseUrl: string; email: string; token: string };
-export type JiraSettings = { projectKey: string; issueType: string; autoFile: boolean };
+type JiraSite = { id: string; url: string };
+type JiraCredentials = { kind: "oauth"; accessToken: string; refreshToken: string; expiresAt: number; sites: JiraSite[]; email?: string };
+type JiraSettings = { cloudId: string; projectKey: string; issueType: string; autoFile: boolean };
+type JiraAccess = { cloudId: string; accessToken: string };
 export type JiraProject = { key: string; name: string; issueTypes: { id: string; name: string }[] };
-export type JiraConfig = JiraCredentials & JiraSettings & { connectionId: string; appUrl: string | null };
-export type JiraConnectionStatus = {
+export type JiraConfig = JiraAccess & JiraSettings & { connectionId: string; baseUrl: string; appUrl: string };
+export type JiraConnectionStatus = Partial<JiraSettings> & {
   configured: boolean;
+  authorized: boolean;
+  sites: JiraSite[];
   connected: boolean;
   recoveryRequired?: boolean;
   connectionId?: string;
   displayName?: string;
   baseUrl?: string;
   email?: string;
-  projectKey?: string;
-  issueType?: string;
-  autoFile?: boolean;
 };
 
-const blocked = new BlockList();
-for (const [address, prefix] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3]] as const) blocked.addSubnet(address, prefix, "ipv4");
-blocked.addSubnet("2001:db8::", 32, "ipv6");
-blocked.addSubnet("2001::", 23, "ipv6");
-blocked.addSubnet("2002::", 16, "ipv6");
-blocked.addSubnet("3fff::", 20, "ipv6");
+const scopes = ["read:jira-user", "read:jira-work", "write:jira-work"];
+const cloudIdPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 
-export function jiraOrigin(value: unknown): string {
-  if (typeof value !== "string" || !/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/?$/i.test(value.trim())) {
-    throw new IntegrationError("Use your Jira Cloud HTTPS site origin, such as https://team.atlassian.net (no path, credentials, or port).");
-  }
-  return new URL(value.trim()).origin;
+function appOrigin(value: string | undefined) {
+  if (!value || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
+  return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) ? url.origin : null;
 }
 
-function appOrigin(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.origin : null;
-  } catch { return null; }
-}
-
-export function createJiraConnection(overrides: { store?: typeof integrationStore; fetch?: typeof fetch; lookup?: typeof lookup; env?: NodeJS.ProcessEnv } = {}) {
+export function createJiraConnection(overrides: { store?: typeof integrationStore; fetch?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number } = {}) {
   const store = overrides.store ?? integrationStore;
   const request = overrides.fetch ?? fetch;
-  const resolve = overrides.lookup ?? lookup;
   const env = overrides.env ?? process.env;
-  const configured = () => Boolean(env.INTEGRATIONS_KEY && env.INTEGRATIONS_KEY.length >= 32);
+  const now = overrides.now ?? Date.now;
+  const configured = () => Boolean(env.ATLASSIAN_CLIENT_ID && env.ATLASSIAN_CLIENT_SECRET && (env.INTEGRATIONS_KEY?.length ?? 0) >= 32 && appOrigin(env.APP_URL));
 
-  async function jiraRequest(credentials: JiraCredentials, pathname: string, init: RequestInit = {}): Promise<Response> {
-    const origin = jiraOrigin(credentials.baseUrl);
-    if (!pathname.startsWith("/rest/api/3/") || pathname.includes("..") || pathname.includes("\\")) throw new IntegrationError("Invalid Jira API path.");
-    let addresses;
-    try { addresses = await resolve(new URL(origin).hostname, { all: true, verbatim: true }); }
-    catch { throw new IntegrationError("Could not resolve the Jira site.", 502); }
-    if (!addresses.length || addresses.some(({ address }) => {
-      const family = isIP(address);
-      return family === 4 ? blocked.check(address, "ipv4") : family !== 6 || !/^[23]/i.test(address) || blocked.check(address, "ipv6");
-    })) throw new IntegrationError("The Jira site resolves to a private or reserved address.");
+  function oauthConfig() {
+    if (!configured()) throw new IntegrationError("Jira sign-in is not configured on this server.", 503);
+    return { clientId: env.ATLASSIAN_CLIENT_ID!, clientSecret: env.ATLASSIAN_CLIENT_SECRET!, redirectUri: `${appOrigin(env.APP_URL)}/api/integrations/jira/callback` };
+  }
+
+  async function beginJiraConnect(ownerId: string) {
+    const { clientId, redirectUri } = oauthConfig();
+    const url = new URL("https://auth.atlassian.com/authorize");
+    url.search = new URLSearchParams({ audience: "api.atlassian.com", client_id: clientId, scope: [...scopes, "offline_access"].join(" "), redirect_uri: redirectUri, state: await store.beginState(ownerId, "jira"), response_type: "code", prompt: "consent" }).toString();
+    return url.href;
+  }
+
+  async function send(url: string, init: RequestInit): Promise<Response> {
     let response: Response;
     try {
-      response = await request(`${origin}${pathname}`, {
-        ...init, headers: { ...init.headers, Authorization: `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString("base64")}`, Accept: "application/json" },
-        redirect: "error", signal: AbortSignal.timeout(15_000), cache: "no-store",
-      });
-    } catch { throw new IntegrationError("Could not reach Jira. Check your site and network access.", 502); }
-    if (response.status >= 300 && response.status < 400) throw new IntegrationError("Jira redirects are not allowed.", 502);
+      response = await request(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    } catch { throw new IntegrationError("Could not reach Atlassian. Check your network access.", 502); }
     if (!response.ok) {
-      if (response.status === 401) throw new IntegrationError("Jira rejected the account email or API token. Update your connection.", 400);
+      if (response.status === 401 || (url === "https://auth.atlassian.com/oauth/token" && [400, 403].includes(response.status))) throw new IntegrationError("Atlassian authorization failed. Sign in to Jira again.", 409);
       if (response.status === 403) throw new IntegrationError("Your Jira account does not have permission for this operation.", 403);
       throw new IntegrationError(`Jira could not complete the request (${response.status}).`, 502);
     }
     return response;
   }
 
-  async function json(credentials: JiraCredentials, pathname: string): Promise<Record<string, unknown>> {
-    const response = await jiraRequest(credentials, pathname);
+  async function exchange(grant: Record<string, string>) {
+    const { clientId, clientSecret } = oauthConfig();
+    const response = await send("https://auth.atlassian.com/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, ...grant }),
+    });
+    const data = await response.json().catch(() => null);
+    if (typeof data?.access_token !== "string" || !data.access_token || typeof data.refresh_token !== "string" || !data.refresh_token || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) {
+      throw new IntegrationError("Atlassian did not grant offline access. Sign in to Jira again.", 502);
+    }
+    return { accessToken: data.access_token as string, refreshToken: data.refresh_token as string, expiresAt: now() + data.expires_in * 1000 };
+  }
+
+  async function jiraRequest(access: JiraAccess, pathname: string, init: RequestInit = {}): Promise<Response> {
+    if (!cloudIdPattern.test(access.cloudId) || !pathname.startsWith("/rest/api/3/") || /\.\.|%2e|\\/i.test(pathname)) throw new IntegrationError("Invalid Jira API path.");
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${access.accessToken}`);
+    headers.set("Accept", "application/json");
+    return send(`https://api.atlassian.com/ex/jira/${access.cloudId}${pathname}`, { ...init, headers });
+  }
+
+  async function json(access: JiraAccess, pathname: string): Promise<Record<string, unknown>> {
+    const response = await jiraRequest(access, pathname);
     const body: unknown = await response.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new IntegrationError("Jira returned an unexpected response.", 502);
     return body as Record<string, unknown>;
   }
 
-  async function pages(credentials: JiraCredentials, pathname: string, field: string): Promise<Record<string, unknown>[]> {
+  async function accountFor(access: JiraAccess) {
+    const account = await json(access, "/rest/api/3/myself");
+    if (typeof account.accountId !== "string" || !account.accountId || account.active === false) throw new IntegrationError("Jira did not verify an active account.");
+    return { externalAccountId: account.accountId, displayName: typeof account.displayName === "string" ? account.displayName : "Atlassian", email: typeof account.emailAddress === "string" ? account.emailAddress : undefined };
+  }
+
+  async function finishJiraConnect(ownerId: string, code: string, state: string) {
+    await store.consumeState(ownerId, "jira", state);
+    if (!code) throw new IntegrationError("Jira authorization cancelled.");
+    const tokens = await exchange({ grant_type: "authorization_code", code, redirect_uri: oauthConfig().redirectUri });
+    const response = await send("https://api.atlassian.com/oauth/token/accessible-resources", { headers: { Authorization: `Bearer ${tokens.accessToken}`, Accept: "application/json" } });
+    const resources = await response.json().catch(() => null);
+    if (!Array.isArray(resources)) throw new IntegrationError("Atlassian returned an invalid site list.", 502);
+    const sites: JiraSite[] = [];
+    for (const resource of resources) {
+      if (!Array.isArray(resource?.scopes) || !scopes.every((scope) => resource.scopes.includes(scope))) continue;
+      if (typeof resource.id !== "string" || !cloudIdPattern.test(resource.id) || typeof resource.url !== "string" || !/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/?$/i.test(resource.url)) throw new IntegrationError("Atlassian returned an invalid Jira site.", 502);
+      sites.push({ id: resource.id, url: new URL(resource.url).origin });
+    }
+    if (!sites.length) throw new IntegrationError("Grant access to a Jira Cloud site.");
+    const { externalAccountId, displayName, email } = await accountFor({ cloudId: sites[0].id, accessToken: tokens.accessToken });
+    const credentials: JiraCredentials = { kind: "oauth", ...tokens, sites, ...(email && { email }) };
+    await store.save(ownerId, "jira", { externalAccountId, displayName, credentials, config: {} }, state);
+  }
+
+  const load = (ownerId: string) => store.get<JiraCredentials, Partial<JiraSettings>>(ownerId, "jira");
+
+  // Open and fixed issue searches can start together. Rotate each refresh token once.
+  const refreshing = new Map<string, Promise<void>>();
+  async function rotate(ownerId: string, previous: JiraCredentials) {
+    const tokens = await exchange({ grant_type: "refresh_token", refresh_token: previous.refreshToken });
+    await store.updateCredentials(ownerId, "jira", previous, { ...previous, ...tokens });
+  }
+  async function authorized(ownerId: string) {
+    oauthConfig();
+    const saved = await load(ownerId);
+    if (saved?.credentials.kind !== "oauth") throw new IntegrationError("Connect your Jira account in Settings before using Jira.", 409);
+    if (saved.credentials.expiresAt > now() + 60_000) return saved;
+    let pending = refreshing.get(saved.id);
+    if (!pending) {
+      pending = rotate(ownerId, saved.credentials).finally(() => refreshing.delete(saved.id));
+      refreshing.set(saved.id, pending);
+    }
+    await pending;
+    // Another worker may have already rotated this grant. Never adopt a replacement account.
+    const current = await load(ownerId);
+    if (current?.id === saved.id && current.credentials.kind === "oauth" && current.credentials.expiresAt > now()) return current;
+    throw new IntegrationError("The Jira connection changed or was disconnected. Reload its settings.", 409);
+  }
+
+  async function pages(access: JiraAccess, pathname: string, field: string): Promise<Record<string, unknown>[]> {
     const entries: Record<string, unknown>[] = [];
     let start = 0;
     for (;;) {
-      const page = await json(credentials, `${pathname}${pathname.includes("?") ? "&" : "?"}startAt=${start}&maxResults=50`);
+      const page = await json(access, `${pathname}${pathname.includes("?") ? "&" : "?"}startAt=${start}&maxResults=50`);
       const items = page[field];
       if (!Array.isArray(items) || items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) throw new IntegrationError("Jira returned an unexpected project response.", 502);
       entries.push(...items);
@@ -96,77 +153,71 @@ export function createJiraConnection(overrides: { store?: typeof integrationStor
     }
   }
 
-  async function credentials(ownerId: string, input: Record<string, unknown>, reuse: boolean): Promise<JiraCredentials> {
-    const baseUrl = jiraOrigin(input.baseUrl);
-    const email = typeof input.email === "string" ? input.email.trim() : "";
-    if (!/^[^\s:@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new IntegrationError("Enter the Jira account email.");
-    if (input.token !== undefined && typeof input.token !== "string") throw new IntegrationError("Enter a Jira API token.");
-    let token = typeof input.token === "string" ? input.token.trim() : "";
-    if (!token && reuse) {
-      const current = await store.get<JiraCredentials, JiraSettings>(ownerId, "jira");
-      if (current?.credentials.baseUrl === baseUrl && current.credentials.email === email) token = current.credentials.token;
-    }
-    if (!token || token.length > 4096 || /[\r\n]/.test(token)) throw new IntegrationError("Enter a Jira API token. An existing token can only be reused for the same site and email.");
-    return { baseUrl, email, token };
-  }
-
-  async function discover(credentials: JiraCredentials) {
-    const account = await json(credentials, "/rest/api/3/myself");
-    if (typeof account.accountId !== "string" || account.active === false) throw new IntegrationError("Jira did not verify an active account.");
+  async function discover(ownerId: string, cloudId: unknown) {
+    const saved = await authorized(ownerId);
+    const site = saved.credentials.sites.find((item) => item.id === cloudId);
+    if (!site) throw new IntegrationError("Select an authorized Jira site.");
+    const access = { cloudId: site.id, accessToken: saved.credentials.accessToken };
+    if ((await accountFor(access)).externalAccountId !== saved.externalAccountId) throw new IntegrationError("The Jira account changed. Reconnect Jira.", 409);
     const projects: JiraProject[] = [];
-    for (const project of await pages(credentials, "/rest/api/3/project/search?action=create", "values")) {
+    for (const project of await pages(access, "/rest/api/3/project/search?action=create", "values")) {
       if (typeof project.key !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(project.key) || typeof project.name !== "string") throw new IntegrationError("Jira returned an invalid project.", 502);
-      const issueTypes = (await pages(credentials, `/rest/api/3/issue/createmeta/${encodeURIComponent(project.key)}/issuetypes`, "issueTypes"))
+      const issueTypes = (await pages(access, `/rest/api/3/issue/createmeta/${encodeURIComponent(project.key)}/issuetypes`, "issueTypes"))
         .filter((type) => type.subtask !== true && typeof type.id === "string" && /^\d+$/.test(type.id) && typeof type.name === "string")
         .map((type) => ({ id: type.id as string, name: type.name as string }));
       if (issueTypes.length) projects.push({ key: project.key, name: project.name, issueTypes });
     }
-    return { account, projects };
+    return { saved, site, projects };
   }
 
   async function getJiraConnection(ownerId: string): Promise<JiraConnectionStatus> {
-    if (!configured()) return { configured: false, connected: false };
+    const status: JiraConnectionStatus = { configured: configured(), authorized: false, connected: false, sites: [] };
+    if ((env.INTEGRATIONS_KEY?.length ?? 0) < 32) return status;
     let saved;
-    try { saved = await store.get<JiraCredentials, JiraSettings>(ownerId, "jira"); }
+    try { saved = await load(ownerId); }
     catch (error) {
-      if (error instanceof IntegrationError && error.status === 409) return { configured: true, connected: false, recoveryRequired: true };
+      if (error instanceof IntegrationError && error.status === 409) return { ...status, recoveryRequired: true };
       throw error;
     }
-    return saved ? { configured: true, connected: true, connectionId: saved.id, displayName: saved.displayName, baseUrl: saved.credentials.baseUrl, email: saved.credentials.email, ...saved.config } : { configured: true, connected: false };
+    if (!saved) return status;
+    if (saved.credentials.kind !== "oauth" || !status.configured) return { ...status, recoveryRequired: true };
+    const { sites, email } = saved.credentials;
+    const { cloudId, projectKey, issueType, autoFile } = saved.config;
+    const site = sites.find((item) => item.id === cloudId);
+    return { ...status, authorized: true, connected: Boolean(site && projectKey && issueType), sites, connectionId: saved.id, displayName: saved.displayName, email, baseUrl: site?.url, cloudId, projectKey, issueType, autoFile };
   }
 
   async function validateJiraConnection(ownerId: string, input: Record<string, unknown>) {
-    const result = await discover(await credentials(ownerId, input, true));
-    return { projects: result.projects };
+    const { projects } = await discover(ownerId, input.cloudId);
+    return { projects };
   }
 
   async function saveJiraConnection(ownerId: string, input: Record<string, unknown>) {
-    if (!configured()) throw new IntegrationError("Jira connections are unavailable until the server integration encryption key is configured.", 503);
     if (typeof input.autoFile !== "boolean") throw new IntegrationError("Auto-file must be true or false.");
-    const authorizationState = await store.beginState(ownerId, "jira");
-    await store.consumeState(ownerId, "jira", authorizationState);
-    const secret = await credentials(ownerId, input, true);
-    const { account, projects } = await discover(secret);
+    const { saved, site, projects } = await discover(ownerId, input.cloudId);
     const project = projects.find((item) => item.key === input.projectKey);
-    if (!project || !project.issueTypes.some((type) => type.id === input.issueType)) throw new IntegrationError("Select an available Jira project and issue type.");
-    await store.save(ownerId, "jira", { externalAccountId: String(account.accountId), displayName: typeof account.displayName === "string" ? account.displayName : secret.email, credentials: secret, config: { projectKey: project.key, issueType: input.issueType as string, autoFile: input.autoFile } }, authorizationState);
+    const issueType = project?.issueTypes.find((type) => type.id === input.issueType);
+    if (!project || !issueType) throw new IntegrationError("Select an available Jira project and issue type.");
+    await store.updateConfig<JiraSettings>(ownerId, "jira", { cloudId: site.id, projectKey: project.key, issueType: issueType.id, autoFile: input.autoFile }, saved.credentials);
     return getJiraConnection(ownerId);
   }
 
   async function getJiraConfig(session: Pick<Session, "ownerId" | "jira">): Promise<JiraConfig> {
     if (!session.ownerId) throw new IntegrationError("This run has no Jira account owner.");
-    const saved = await store.get<JiraCredentials, JiraSettings>(session.ownerId, "jira");
-    if (!saved) throw new IntegrationError("Connect your Jira account in Settings before using Jira.", 409);
+    const saved = await authorized(session.ownerId);
+    const { cloudId, projectKey, issueType, autoFile } = saved.config;
+    const site = saved.credentials.sites.find((item) => item.id === cloudId);
+    if (!site || !projectKey || !issueType || typeof autoFile !== "boolean") throw new IntegrationError("Select a Jira site, project and issue type in Settings before using Jira.", 409);
     const snapshot = session.jira;
-    if (snapshot && (!snapshot.connectionId || snapshot.connectionId !== saved.id || snapshot.baseUrl !== saved.credentials.baseUrl || !snapshot.projectKey || !snapshot.issueType)) {
+    if (snapshot && (snapshot.connectionId !== saved.id || snapshot.baseUrl !== site.url || (snapshot.cloudId !== undefined && snapshot.cloudId !== site.id) || !snapshot.projectKey || !snapshot.issueType)) {
       throw new IntegrationError("The Jira connection for this run changed or was disconnected. Start a new Jira-linked run.", 409);
     }
-    return { ...saved.credentials, ...saved.config, ...(snapshot && { projectKey: snapshot.projectKey!, issueType: snapshot.issueType! }), connectionId: saved.id, appUrl: appOrigin(env.APP_URL) };
+    return { cloudId: site.id, baseUrl: site.url, accessToken: saved.credentials.accessToken, projectKey: snapshot?.projectKey ?? projectKey, issueType: snapshot?.issueType ?? issueType, autoFile, connectionId: saved.id, appUrl: appOrigin(env.APP_URL)! };
   }
 
   async function disconnectJira(ownerId: string) {
     let credentials: JiraCredentials | null;
-    try { credentials = (await store.get<JiraCredentials, JiraSettings>(ownerId, "jira"))?.credentials ?? null; }
+    try { credentials = (await load(ownerId))?.credentials ?? null; }
     catch (error) {
       if (!(error instanceof IntegrationError) || error.status !== 409) throw error;
       return store.reset(ownerId, "jira");
@@ -174,7 +225,7 @@ export function createJiraConnection(overrides: { store?: typeof integrationStor
     await store.remove(ownerId, "jira", credentials);
   }
 
-  return { getJiraConnection, validateJiraConnection, saveJiraConnection, disconnectJira, getJiraConfig, jiraRequest };
+  return { beginJiraConnect, finishJiraConnect, getJiraConnection, validateJiraConnection, saveJiraConnection, disconnectJira, getJiraConfig, jiraRequest };
 }
 
 export const jiraConnection = createJiraConnection();

@@ -3,6 +3,7 @@ import { requireUser, unauthorized } from "@/lib/auth/guard";
 import { claimJiraFiling, completeJiraFiling, createJiraIssue, getJiraLink, JiraError, releaseJiraFiling } from "@/lib/jira";
 import { jiraConnection } from "@/lib/jira-connection";
 import { IntegrationError } from "@/lib/integrations";
+import { isSameOriginRequest } from "@/lib/request-origin";
 import { getOwnedSession, sessionDir } from "@/lib/store";
 
 type Context = { params: Promise<{ id: string; bugId: string }> };
@@ -33,7 +34,8 @@ export async function GET(_request: Request, context: Context) {
   return Response.json({ ...jira, issue });
 }
 
-export async function POST(_request: Request, context: Context) {
+export async function POST(request: Request, context: Context) {
+  if (!isSameOriginRequest(request)) return Response.json({ error: "Invalid origin." }, { status: 403 });
   const user = await requireUser();
   if (!user) return unauthorized();
   const found = await ownedFinding(context, user.id);

@@ -34,7 +34,7 @@ export type SuiteCaseResult = {
   title: string;
   status: TestCase["status"] | "not_recorded" | "inconclusive";
   notes: string[];
-  evidence: { sessionId: string; workerId: string; caseId: string; bugIds: number[] }[];
+  evidence: { sessionId: string; workerId: string; caseId: string; bugIds: number[]; visualCheckpoint?: string }[];
 };
 export type SuiteResult = { status: "running" | "passed" | "failed" | "blocked" | "incomplete"; cases: SuiteCaseResult[]; passed: number; failed: number; blocked: number; unverified: number };
 export type SuiteExecution = {

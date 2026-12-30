@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { BugReplay } from "@/app/bug-replay";
+import { verificationLabel } from "@/lib/quality-report";
 import { useSession } from "./data";
 import { JiraIssueButton } from "./JiraIssueButton";
 import { artifactUrl, caseRows, findingHref, findingKey, formatDate, runHref, runTitle } from "./format";
@@ -50,6 +51,13 @@ export default function BugDetail() {
     }
   }
   const reportText = `QASCADE agent-reported finding ${findingKey(session.id, bug.id)}\n${bug.title}\nSeverity: ${bug.severity}\nParent run: ${session.id}\nSource worker: ${bug.sourceWorker ?? "Not recorded"}\nSource session: ${sourceId}\nURL: ${bug.url}\n\n${bug.description}\n\nExpected: ${bug.expected}\nActual: ${bug.actual}\n\nSteps:\n${bug.steps.map((step, position) => `${position + 1}. ${step}`).join("\n")}`;
+  const check = bug.verification;
+  const checkLabel = verificationLabel(check);
+  const assessment = [
+    `Independent verification: ${checkLabel}${check ? ` by ${check.workerId}\n${check.notes}` : ""}`,
+    bug.businessImpact && `Business impact: ${bug.businessImpact}`,
+    bug.causeHypothesis && `Root cause hypothesis (unconfirmed): ${bug.causeHypothesis}`,
+  ].filter(Boolean).join("\n\n");
   const screenshotPanel = screenshot ? (
     <figure>
       <a href={screenshot} target="_blank" rel="noreferrer" className="flex items-center justify-center overflow-hidden rounded-lg border bg-muted"><img src={screenshot} alt={`Recorded screenshot for ${bug.title}`} className="block h-auto max-h-[48vh] w-auto max-w-full object-contain" /></a>
@@ -81,15 +89,25 @@ export default function BugDetail() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <JiraIssueButton sessionId={session.id} bugId={bug.id} />
-          <Button variant="outline" onClick={() => void copy(reportText, "Report")}><Copy />Copy report</Button>
+          <Button variant="outline" onClick={() => void copy(`${reportText}\n\n${assessment}`, "Report")}><Copy />Copy report</Button>
           <Button asChild><Link href={runHref(session.id)}><ExternalLink />Open run</Link></Button>
         </div>
       </div>
 
       <Alert className="mt-5 border-primary/20 bg-primary/5">
         <Info />
-        <AlertTitle>Agent observation, not independently verified</AlertTitle>
-        <AlertDescription>The description, severity and steps were reported by the testing agent. A recording shows captured context; it does not confirm that the issue reproduces.</AlertDescription>
+        <AlertTitle>Independent verification: {checkLabel}</AlertTitle>
+        <AlertDescription>
+          {check ? (
+            <>
+              <p className="whitespace-pre-wrap wrap-anywhere">{check.notes}</p>
+              {check.status === "not_reproduced" && <p>A separate attempt did not reproduce the issue. This does not establish a fix.</p>}
+              <div className="flex flex-wrap items-center gap-2">Verifier: {sourceLink(check.workerId)}
+                {check.screenshot && <a href={artifactUrl(check.workerId, check.screenshot)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">Verifier screenshot <ExternalLink className="size-3" /></a>}
+              </div>
+            </>
+          ) : "The testing agent reported this finding. A recording alone does not confirm reproducibility."}
+        </AlertDescription>
       </Alert>
 
       <div className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -114,6 +132,8 @@ export default function BugDetail() {
             <CardHeader><CardTitle>Description</CardTitle></CardHeader>
             <CardContent>
               <p className="text-sm leading-relaxed whitespace-pre-wrap">{bug.description || "No description recorded."}</p>
+              {bug.businessImpact && <div className="mt-4"><h3 className="text-sm font-semibold">Reported business impact</h3><p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere">{bug.businessImpact}</p></div>}
+              {bug.causeHypothesis && <div className="mt-4"><h3 className="text-sm font-semibold">Root cause hypothesis (unconfirmed)</h3><p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere">{bug.causeHypothesis}</p></div>}
               <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3"><div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="size-3.5" />Expected</div><p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap">{bug.expected || "Not recorded."}</p></div>
                 <div className="rounded-lg border border-red-500/25 bg-red-500/5 p-3"><div className="flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400"><XCircle className="size-3.5" />Actual</div><p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap">{bug.actual || "Not recorded."}</p></div>
@@ -172,8 +192,7 @@ export default function BugDetail() {
           <Card className="bg-muted/30 shadow-none">
             <CardHeader><CardTitle className="text-sm">Evidence scope</CardTitle></CardHeader>
             <CardContent className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-              <p>Only artifacts actually saved by the source agent are shown.</p>
-              <p>No independent reproduction history, network trace or root-cause analysis is stored with this finding.</p>
+              <p>The evidence tabs show the reporting agent’s artifacts. An independent check can assess reproducibility, not prove a root cause.</p>
               <p>Exact duplicates are merged, but overlapping reports can remain; review the parent run for context.</p>
             </CardContent>
           </Card>

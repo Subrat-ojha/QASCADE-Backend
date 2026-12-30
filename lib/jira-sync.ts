@@ -121,7 +121,8 @@ export async function syncRunToJira(parent: Session): Promise<JiraRunSync> {
     for (const issue of retestTargets(known)) {
       const test = cases.find((item) => item.id === retestCaseId(issue.key));
       const bugs = parent.bugs.filter((bug) => bug.jiraKey === issue.key || test?.bugIds?.includes(bug.id));
-      const outcome: JiraRetestOutcome = bugs.length ? "reproduced" : test?.status === "passed" ? "not_reproduced" : "unverified";
+      const reproduced = bugs.some(bug => !bug.verification || bug.verification.status === "reproduced");
+      const outcome: JiraRetestOutcome = reproduced ? "reproduced" : !bugs.length && test?.status === "passed" ? "not_reproduced" : "unverified";
       sync.retested.push({ key: issue.key, url: issue.url, outcome, bugIds: bugs.map((bug) => bug.id) });
       try {
         await commentOnIssue(parent, issue.key, [
@@ -140,7 +141,12 @@ export async function syncRunToJira(parent: Session): Promise<JiraRunSync> {
 
   // 3. New findings are filed once each (the qa_jira_issues claim also covers manual filing).
   if (config.autoFile) {
-    const fresh = parent.bugs.filter((bug) => !bug.jiraKey);
+    const fresh = parent.bugs.filter(bug => {
+      if (bug.jiraKey) return false;
+      if (!bug.verification || bug.verification.status === "reproduced") return true;
+      sync.errors.push(`${findingKey(parent.id, bug.id)} needs manual review: independent check ${bug.verification.status.replace("_", " ")}. Not auto-filed.`);
+      return false;
+    });
     sync.overCap = fresh.slice(MAX_AUTO_FILE).map((bug) => bug.id);
     for (const bug of fresh.slice(0, MAX_AUTO_FILE)) {
       try {

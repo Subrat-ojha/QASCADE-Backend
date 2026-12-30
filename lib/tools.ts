@@ -17,7 +17,7 @@ const str = (description: string) => ({ type: "string", description });
 const num = (description: string) => ({ type: "number", description });
 const ref = str("Element ref from the latest page snapshot, for example e12");
 
-export const toolSchemas = (vision: boolean) => [
+export const toolSchemas = (vision: boolean, mode: "standard" | "explore" | "verify" = "standard") => [
   tool("navigate", "Open a URL in the current tab.", { url: str("Absolute URL") }),
   tool("click", "Click an element.", { ref }),
   tool(
@@ -77,8 +77,21 @@ export const toolSchemas = (vision: boolean) => [
     steps: { type: "array", items: { type: "string" }, description: "Exact reproduction steps from a fresh visit" },
     expected: str("What should have happened"),
     actual: str("What happened instead"),
+    business_impact: str("Who is affected, which workflow is impaired and the plausible consequence. Do not invent financial losses."),
+    cause_hypothesis: str("Optional suspected cause tied to specific observed console, network or UI evidence. Never claim a proven root cause."),
     known_issue: str("Only when the run lists known Jira issues: the key of the known issue this defect is the same underlying problem as (for example KAN-3). Omit for a new defect."),
-  }, ["title", "severity", "description", "steps", "expected", "actual"]),
+  }, ["title", "severity", "description", "steps", "expected", "actual", "business_impact"]),
+  ...(mode === "explore" ? [tool("investigate", "Add a distinct in-scope follow-up to an observed planned case, not a new requirement. Up to three per worker, within the same turn budget.", {
+    case_id: str("ID of the passed or failed parent assertion"),
+    observation: str("Specific observed result that warrants further investigation"),
+    title: str("One observable related assertion, without expanding scope"),
+    oracle: str("How to check it against an existing rule or invariant"),
+  })] : []),
+  ...(mode === "verify" ? [tool("record_verification", "Record an independent check of a supplied finding. Except for inconclusive, begin_reproduction and perform fresh browser actions first.", {
+    bug_id: { type: "integer" },
+    status: { type: "string", enum: ["reproduced", "not_reproduced", "inconclusive"] },
+    notes: str("Observed result versus expected or exact blocker, up to 1500 characters"),
+  })] : []),
   tool("add_test", "Add a new test case to your assignment. Use ONLY when a message from the user during this run asks for a scenario your assigned cases do not cover. Then track it with record_test like any other case.", {
     title: str("Observable assertion with its expected outcome"),
   }),
@@ -91,7 +104,7 @@ export const toolSchemas = (vision: boolean) => [
     },
     ["summary"],
   ),
-];
+].filter(schema => mode !== "verify" || !["report_bug", "record_test", "add_test"].includes(schema.function.name));
 
 /** Tools that act on the page: their result carries a fresh snapshot and a screenshot. */
 export const PAGE_TOOLS = new Set([
@@ -148,6 +161,10 @@ export function describeCall(name: string, a: Args, browser: Browser) {
       return "Begin bug reproduction";
     case "record_test":
       return `Record test ${a.id}: ${a.status}`;
+    case "investigate":
+      return `Investigate ${a.case_id}: ${a.title}`;
+    case "record_verification":
+      return `Independent check #${a.bug_id}: ${a.status}`;
     case "add_test":
       return `Add test: ${a.title}`;
     case "report_bug":
@@ -169,6 +186,9 @@ export type ToolContext = {
   /** Latest messages read from the inbox, for the session's Inbox view. */
   inboxMessages?: InboxMessage[];
   testCases?: TestCase[];
+  visualCheckpoints?: boolean;
+  explorationTurnsLeft?: number;
+  verifier?: { workerId: string; findings: Bug[] };
   /** Password of the user-supplied test account; substituted for the placeholder, never returned. */
   password?: string;
   /** Set once the user has sent guidance during the run; enables add_test and keeps the browser open after finish. */
@@ -183,6 +203,7 @@ export type ToolResult = { text: string; image?: string; screenshot?: string; bu
 export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<ToolResult> {
   ctx.signal.throwIfAborted();
   const b = ctx.browser;
+  if (ctx.verifier && ["report_bug", "record_test", "add_test", "investigate"].includes(name)) throw new Error("Only record_verification is available for independent checks.");
   switch (name) {
     case "navigate":
       await b.navigate(String(a.url));
@@ -280,7 +301,41 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       // Recording an outcome means the worker moved on; an open bug reproduction would otherwise
       // keep running through unrelated testing and become a misleading clip.
       const cancelled = b.cancelReproduction();
+      if (ctx.visualCheckpoints) {
+        test.visualCheckpoint = status === "passed" || status === "failed" ? await b.screenshot(true) : undefined;
+      }
       return { text: `Test ${test.id} recorded as ${status}.${cancelled ? " The open bug reproduction was discarded because you recorded a test outcome; call begin_reproduction again right before redoing a bug's steps." : ""}` };
+    }
+    case "investigate": {
+      const tests = ctx.testCases;
+      const parent = tests?.find(test => test.id === a.case_id);
+      if (!tests || ctx.explorationTurnsLeft === undefined || !parent?.qa || parent.qa.followUpOf || !parent.notes || !["passed", "failed"].includes(parent.status)) {
+        throw new Error("Follow-ups require a passed or failed planned exploration case with recorded evidence.");
+      }
+      const added = tests.filter(test => test.qa?.followUpOf).length;
+      if (added >= 3 || ctx.explorationTurnsLeft < 3 + tests.filter(test => test.status === "running" || test.status === "pending").length) throw new Error("Preserve the remaining budget for assigned cases and finish.");
+      if ([a.title, a.observation, a.oracle].some(value => typeof value !== "string" || !value.trim() || value.length > 500)) throw new Error("Provide an assertion, observation and oracle of 1–500 characters each.");
+      const title = a.title.trim();
+      if (tests.some(test => test.title.toLowerCase() === title.toLowerCase())) throw new Error("That assertion is already assigned.");
+      let n = added + 1;
+      while (tests.some(test => test.id === `follow_${n}`)) n++;
+      const id = `follow_${n}`;
+      tests.push({ id, title, status: "pending", qa: {
+        ...parent.qa, technique: "Exploratory follow-up", followUpOf: parent.id, risk: a.observation.trim(), oracle: a.oracle.trim(), requirementIds: [],
+      } });
+      return { text: `Added ${id} from ${parent.id}. Verify it with fresh evidence and record_test.` };
+    }
+    case "record_verification": {
+      const verifier = ctx.verifier;
+      const bug = verifier?.findings.find(item => item.id === a.bug_id);
+      if (!verifier || !bug || bug.verification) throw new Error("Choose an unresolved assigned finding.");
+      if (!["reproduced", "not_reproduced", "inconclusive"].includes(a.status) || typeof a.notes !== "string" || !a.notes.trim() || a.notes.length > 1500) throw new Error("Provide a valid verification outcome and concrete evidence (1–1500 characters).");
+      if (a.status === "inconclusive") b.cancelReproduction();
+      else b.consumeReproduction();
+      const screenshot = await b.screenshot(true);
+      if (!screenshot && a.status !== "inconclusive") throw new Error("No verification screenshot was captured. Repeat the check or record inconclusive.");
+      bug.verification = { workerId: verifier.workerId, status: a.status, notes: a.notes.trim(), screenshot };
+      return { text: `Recorded independent result for #${bug.id}.`, screenshot };
     }
     case "add_test": {
       if (!ctx.guidanceReceived) throw new Error("add_test is only available after the user sends a message during this run asking for a new scenario.");
@@ -305,6 +360,8 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
         title: String(a.title),
         severity: ["critical", "high", "medium", "low"].includes(a.severity) ? a.severity : "medium",
         description: String(a.description ?? ""),
+        ...(typeof a.business_impact === "string" && { businessImpact: a.business_impact.trim().slice(0, 1000) }),
+        ...(typeof a.cause_hypothesis === "string" && { causeHypothesis: a.cause_hypothesis.trim().slice(0, 1000) }),
         steps: Array.isArray(a.steps) ? a.steps.map(String) : [],
         expected: String(a.expected ?? ""),
         actual: String(a.actual ?? ""),
@@ -317,7 +374,8 @@ export async function runTool(name: string, a: Args, ctx: ToolContext): Promise<
       return { text: `Bug #${bug.id} recorded.`, bug, screenshot: bug.screenshot };
     }
     case "finish":
-      ctx.awaitUser = a.await_user === true;
+      if (ctx.verifier?.findings.some(bug => !bug.verification)) throw new Error("Record each outstanding verification or its concrete blocker first.");
+      ctx.awaitUser = !ctx.verifier && a.await_user === true;
       return { text: "Session finished.", summary: String(a.summary ?? "") };
     default:
       throw new Error(`Unknown tool: ${name}`);

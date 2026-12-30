@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { requireUser, unauthorized } from "@/lib/auth/guard";
 import { IntegrationError } from "@/lib/integrations";
 import { jiraConnection } from "@/lib/jira-connection";
+import { isSameOriginRequest } from "@/lib/request-origin";
 
 function failure(error: unknown) {
   return Response.json({ error: error instanceof IntegrationError ? error.message : "Could not update your Jira connection." }, { status: error instanceof IntegrationError ? error.status : 500 });
@@ -21,8 +22,8 @@ export async function GET() {
   catch (error) { return failure(error); }
 }
 
-/** Verify an account and discover allowed project/type choices without saving a token. */
 export async function POST(request: Request) {
+  if (!isSameOriginRequest(request)) return Response.json({ error: "Invalid origin." }, { status: 403 });
   const user = await requireUser();
   if (!user) return unauthorized();
   try { return Response.json(await jiraConnection.validateJiraConnection(user.id, await input(request))); }
@@ -30,14 +31,15 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  if (!isSameOriginRequest(request)) return Response.json({ error: "Invalid origin." }, { status: 403 });
   const user = await requireUser();
   if (!user) return unauthorized();
   try { return Response.json(await jiraConnection.saveJiraConnection(user.id, await input(request))); }
   catch (error) { return failure(error); }
 }
 
-/** Jira API tokens can only be revoked by their owner in Atlassian; delete our local copy. */
-export async function DELETE() {
+export async function DELETE(request: Request) {
+  if (!isSameOriginRequest(request)) return Response.json({ error: "Invalid origin." }, { status: 403 });
   const user = await requireUser();
   if (!user) return unauthorized();
   try {

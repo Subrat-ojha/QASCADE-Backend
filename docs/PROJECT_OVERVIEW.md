@@ -630,7 +630,7 @@ UI (`/scenario-discovery`): history sidebar with status/rediscovery badges; head
 
 Turns reviewed knowledge into a **repeatable contract**: explicit assertions with preconditions, ordered actions and expected outcomes. The same contract can be run manually, on an interval, or from CI. Suite definitions are versioned separately from execution results.
 
-Explicit non-goals: automatic assertion deletion/quarantine, baseline acceptance, pixel comparison, deterministic replay, autonomous healing.
+Visual regression compares recorded assertion viewports within the same target and revision. Explicit non-goals: automatic assertion deletion/quarantine, automatic baseline acceptance, deterministic replay, autonomous healing.
 
 ### 12.2 Suite definition
 
@@ -808,7 +808,7 @@ UI (`/change-impact`): connect card; repository/PR selectors; optional applicati
 
 ### 14.1 Jira Cloud (optional)
 
-- Each signed-in user connects their own Jira Cloud site, email and API token in **Settings → Integrations**, verifies accessible projects/types, and chooses filing defaults. Shared `JIRA_*` configuration is not used.
+- Each signed-in user authorizes Jira Cloud via Atlassian OAuth in **Settings → Integrations**, selects an accessible site, project and issue type, and chooses filing defaults. A separate Jira MCP authorization lets a run use a ticket’s summary and description as read-only reference material.
 - Each finding’s detail page offers **Create Jira issue**; a finding can be filed once.
 - Filing uses ADF plain-text nodes, labels `qascade` and `qascade-severity-<level>`, and the owner's connected account; the requesting user is named in the description.
 - A `pending` row in `qa_jira_issues` is the claim that prevents double filing; failure releases the claim; a created-but-unrecorded issue warns the user not to re-file.

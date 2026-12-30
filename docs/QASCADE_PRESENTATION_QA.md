@@ -410,7 +410,7 @@ Not directly. Resources are personal to the owner; copying URLs does not bypass 
 
 ### 87. How does Jira work?
 
-Each user connects their own Jira Cloud site, email and API token in Settings. QASCADE can retest known issues, comment retest outcomes with evidence, and file new findings. It never falls back to a shared Jira token.
+Each user signs in with Atlassian in Settings. QASCADE can retest known issues, comment retest outcomes with evidence, and file new findings. An optional Jira MCP connection reads ticket requirements for a test run without enabling writes.
 
 ### 88. Does QASCADE change Jira issue status?
 
@@ -678,7 +678,7 @@ QASCADE emphasizes user-owned, natural-language runs and evidence review, not a 
 
 ### 148. Does it have visual regression testing?
 
-No pixel/perceptual baseline comparison. It records screenshots and findings, but does not declare a visual diff pass.
+Yes. Regression Suite executions compare captured assertion viewports against earlier runs of the same revision and target, with highlighted pixel differences. Visual review is separate from the functional verdict.
 
 ### 149. Does it have test impact analysis like larger vendors?
 
@@ -686,7 +686,7 @@ It has a focused static dependency + semantic + historical-selection implementat
 
 ### 150. What are the biggest non-goals?
 
-Autonomous security testing, load testing, native mobile testing, deterministic replay, autonomous assertion healing, pixel baselines and a full enterprise test-management suite.
+Autonomous security testing, load testing, native mobile testing, deterministic replay, autonomous assertion healing, automatic baseline approval and a full enterprise test-management suite.
 
 ### 151. What should be built next?
 

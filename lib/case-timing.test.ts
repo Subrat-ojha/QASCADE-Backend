@@ -50,6 +50,23 @@ for (const status of terminalStatuses) {
   });
 }
 
+test("suite checkpoints follow the current outcome and never survive reopening or capture failure", async () => {
+  const item: TestCase = { id: "case-1", title: "Submission", status: "pending" };
+  const ctx = context(item);
+  ctx.visualCheckpoints = true;
+  ctx.browser.screenshot = async () => "shot-001.jpg";
+  const record = (status: string) => runTool("record_test", { id: item.id, status, notes: "Observed", bug_ids: [1] }, ctx);
+  await record("failed");
+  assert.equal(item.visualCheckpoint, "shot-001.jpg");
+  await record("running");
+  assert.equal(item.visualCheckpoint, undefined);
+  await record("passed");
+  assert.equal(item.visualCheckpoint, "shot-001.jpg");
+  ctx.browser.screenshot = async () => undefined;
+  await record("passed");
+  assert.equal(item.visualCheckpoint, undefined);
+});
+
 test("failed-to-passed corrections get a new time while preserving omitted finding links", async (t) => {
   let now = START;
   t.mock.method(Date, "now", () => now);

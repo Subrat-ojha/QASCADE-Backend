@@ -109,12 +109,14 @@ export function useFindings() {
   return { findings: resource.data ?? [], loading: resource.loading, error: resource.error, refresh: resource.refresh };
 }
 
-export type JiraRunRequest = { retestKnown: boolean; autoFile: boolean; label?: string };
+export type JiraRunRequest = { retestKnown: boolean; autoFile: boolean; label?: string; issueKey?: string };
 
-export function createRun(prompt: string, options?: RunOptions, files: File[] = [], credentials?: RunCredentials, jira?: JiraRunRequest, knowledgeBaseId?: string) {
+export function createRun(prompt: string, options?: RunOptions, files: File[] = [], credentials?: RunCredentials, jira?: JiraRunRequest, knowledgeBaseId?: string, reviewStrategy = false, useMemory = false) {
   if (files.length) {
     const form = new FormData();
     form.set("prompt", prompt);
+    if (reviewStrategy) form.set("reviewStrategy", "true");
+    form.set("useMemory", String(useMemory));
     if (options) form.set("options", JSON.stringify(options));
     if (credentials) form.set("credentials", JSON.stringify(credentials));
     if (jira) form.set("jira", JSON.stringify(jira));
@@ -122,7 +124,7 @@ export function createRun(prompt: string, options?: RunOptions, files: File[] = 
     for (const file of files) form.append("fixtures", file, file.name);
     return requestJson<{ id: string }>("/api/sessions", { method: "POST", body: form });
   }
-  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options, credentials, jira, ...(knowledgeBaseId && { knowledgeBaseId }) }) });
+  return requestJson<{ id: string }>("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, options, credentials, jira, reviewStrategy, useMemory, ...(knowledgeBaseId && { knowledgeBaseId }) }) });
 }
 
 /** Sends an instruction to the running agents; workerId targets one worker, otherwise all of them. */

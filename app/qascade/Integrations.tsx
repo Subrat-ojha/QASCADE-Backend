@@ -11,10 +11,12 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "./components/ui/Badge";
+import { useWorkspace } from "./data";
 
-type Provider = "jira" | "github" | "slack";
+const providerNames = { jira: "Jira", "jira-mcp": "Jira MCP", github: "GitHub", slack: "Slack" };
+type Provider = keyof typeof providerNames;
 type Connection = { configured: boolean; connected: boolean; recoveryRequired?: boolean; displayName?: string; connectionId?: string };
-type JiraConnection = Connection & { baseUrl?: string; email?: string; projectKey?: string; issueType?: string; autoFile?: boolean };
+type JiraConnection = Connection & { authorized: boolean; sites: { id: string; url: string }[]; cloudId?: string; projectKey?: string; issueType?: string; autoFile?: boolean };
 type GithubConnection = Connection & { appConfigured?: boolean; login?: string; repositories?: string[]; installationUrl?: string; method?: "token" | "app" };
 type SlackConnection = Connection & { channelId?: string; channelName?: string; events?: ("completed" | "failed")[] };
 type Project = { key: string; name: string; issueTypes: { id: string; name: string }[] };
@@ -35,14 +37,14 @@ function status(connection: Connection | null) {
 
 export default function Integrations() {
   const params = useSearchParams();
+  const { refresh } = useWorkspace();
   const [jira, setJira] = useState<JiraConnection | null>(null);
   const [github, setGithub] = useState<GithubConnection | null>(null);
   const [slack, setSlack] = useState<SlackConnection | null>(null);
   const [errors, setErrors] = useState<Partial<Record<Provider, string>>>({});
   const [busy, setBusy] = useState<Partial<Record<Provider, boolean>>>({});
-  const [baseUrl, setBaseUrl] = useState("");
-  const [email, setEmail] = useState("");
-  const [token, setToken] = useState("");
+  const [cloudId, setCloudId] = useState("");
+  const [mcp, setMcp] = useState<Connection | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectKey, setProjectKey] = useState("");
   const [issueType, setIssueType] = useState("");
@@ -62,8 +64,10 @@ export default function Integrations() {
     try {
       if (provider === "jira") {
         const value = await request<JiraConnection>(provider);
-        setJira(value); setBaseUrl(value.baseUrl ?? ""); setEmail(value.email ?? ""); setToken("");
+        setJira(value); setCloudId(value.cloudId ?? value.sites[0]?.id ?? "");
         setProjectKey(value.projectKey ?? ""); setIssueType(value.issueType ?? ""); setAutoFile(value.autoFile ?? false); setProjects([]);
+      } else if (provider === "jira-mcp") {
+        setMcp(await request<Connection>(provider));
       } else if (provider === "github") {
         const value = await request<GithubConnection>(provider);
         setGithub(value); setSelectedRepos(value.repositories ?? []); setReposLoaded(false); setRepositories([]);
@@ -77,15 +81,15 @@ export default function Integrations() {
     } catch (error) { setErrors((previous) => ({ ...previous, [provider]: error instanceof Error ? error.message : "Could not load this connection." })); }
   }
   useEffect(() => {
-    void load("jira"); void load("github"); void load("slack");
+    for (const provider of Object.keys(providerNames) as Provider[]) void load(provider);
     // Connections are fetched once on mount; edits stay local until explicitly saved.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    for (const provider of ["github", "slack"] as const) {
+    for (const [provider, name] of Object.entries(providerNames)) {
       const result = params.get(provider);
-      if (result === "connected") toast.success(`${provider === "github" ? "GitHub" : "Slack"} connected.`);
-      if (result === "error") toast.error(`${provider === "github" ? "GitHub" : "Slack"} authorization did not complete. Connect again.`);
+      if (result === "connected") toast.success(provider === "jira" ? "Signed in to Atlassian. Choose a Jira site and project." : `${name} connected.`);
+      if (result === "error") toast.error(`${name} authorization did not complete. Connect again.`);
     }
   }, [params]);
 
@@ -96,10 +100,17 @@ export default function Integrations() {
     catch (error) { setErrors((previous) => ({ ...previous, [provider]: error instanceof Error ? error.message : "The request failed." })); }
     finally { setBusy((previous) => ({ ...previous, [provider]: false })); }
   }
+  function authorize(provider: "jira" | "jira-mcp") {
+    void act(provider, async () => {
+      const { url } = await request<{ url: string }>(provider, "/connect", { method: "POST" });
+      window.location.assign(url);
+    });
+  }
   async function disconnect(provider: Provider) {
     await act(provider, async () => {
       const value = await request<{ warning?: string }>(provider, "", { method: "DELETE" });
       await load(provider);
+      if (provider === "jira") void refresh();
       if (value.warning) toast.warning(value.warning); else toast.success("Integration disconnected.");
     });
   }
@@ -129,31 +140,51 @@ export default function Integrations() {
         {!jira && !errors.jira && <Skeleton className="h-24" />}
         {errors.jira && <p role="alert" className="text-sm text-destructive">{errors.jira}</p>}
         {!jira && errors.jira && <Button variant="outline" onClick={() => void load("jira")}><RefreshCw />Retry</Button>}
-        {jira && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void act("jira", async () => {
-          await request("jira", "", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseUrl, email, token, projectKey, issueType, autoFile }) });
-          setToken(""); await load("jira"); toast.success("Jira connection saved.");
+        {jira && <>
+          {!jira.configured && <p className="text-sm text-muted-foreground">Ask your operator to configure Atlassian OAuth, APP_URL and INTEGRATIONS_KEY on the web server and worker.</p>}
+          {jira.recoveryRequired && <p role="alert" className="text-sm text-destructive">This connection uses retired or unreadable credentials. Sign in with Atlassian to replace it, or remove it locally.</p>}
+          {jira.authorized && <p className="text-sm font-medium">Signed in to Atlassian{jira.displayName && ` as ${jira.displayName}`}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button variant={jira.authorized ? "outline" : "default"} disabled={busy.jira || !jira.configured} onClick={() => authorize("jira")}><Link2 />{jira.authorized ? "Reconnect Atlassian" : "Sign in with Atlassian"}</Button>
+            {(jira.authorized || jira.recoveryRequired) && <Button variant="outline" disabled={busy.jira} onClick={() => void disconnect("jira")}><Unplug />Disconnect Jira</Button>}
+          </div>
+        </>}
+        {jira?.authorized && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void act("jira", async () => {
+          await request("jira", "", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cloudId, projectKey, issueType, autoFile }) });
+          await load("jira"); void refresh(); toast.success("Jira connection saved.");
         }); }}>
-          {jira.displayName && <p className="text-sm font-medium">{jira.displayName}</p>}
-          {!jira.configured && <p className="text-sm text-muted-foreground">Ask your operator to configure INTEGRATIONS_KEY on the web server and worker.</p>}
-          {jira.recoveryRequired && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">The saved Jira credentials cannot be decrypted. Save new credentials or reset the unreadable local connection.</p><Button type="button" variant="outline" disabled={busy.jira} onClick={() => void disconnect("jira")}><Unplug />Reset local Jira connection</Button></div>}
-          <div className="space-y-2"><Label htmlFor="jira-site">Jira Cloud site</Label><Input id="jira-site" type="url" required placeholder="https://your-team.atlassian.net" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); setProjects([]); }} /></div>
-          <div className="space-y-2"><Label htmlFor="jira-email">Account email</Label><Input id="jira-email" type="email" autoComplete="username" required value={email} onChange={(event) => { setEmail(event.target.value); setProjects([]); }} /></div>
-          <div className="space-y-2"><Label htmlFor="jira-token">API token</Label><Input id="jira-token" type="password" autoComplete="new-password" value={token} placeholder={jira.connected ? "Leave blank to keep the saved token" : "Enter your Atlassian API token"} onChange={(event) => { setToken(event.target.value); setProjects([]); }} /><p className="text-xs text-muted-foreground">Write-only. Disconnect removes the saved token here; revoke it in your Atlassian account to invalidate it everywhere.</p></div>
-          <Button type="button" variant="outline" disabled={busy.jira || !jira.configured || !baseUrl || !email || (!token && !jira.connected)} onClick={() => void act("jira", async () => {
-            const value = await request<{ projects: Project[] }>("jira", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseUrl, email, token }) });
+          <div className="space-y-2"><Label htmlFor="jira-site">Jira Cloud site</Label>
+            <select id="jira-site" className={selectClass} required disabled={busy.jira} value={cloudId} onChange={event => {
+              setCloudId(event.target.value); setProjects([]); setProjectKey(""); setIssueType(""); setAutoFile(false);
+            }}>{jira.sites.map(site => <option key={site.id} value={site.id}>{site.url}</option>)}</select>
+          </div>
+          <Button type="button" variant="outline" disabled={busy.jira || !cloudId} onClick={() => void act("jira", async () => {
+            const value = await request<{ projects: Project[] }>("jira", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cloudId }) });
             setProjects(value.projects);
             const selected = value.projects.find((item) => item.key === projectKey) ?? value.projects[0];
             setProjectKey(selected?.key ?? "");
             setIssueType(selected?.issueTypes.find((item) => item.id === issueType)?.id ?? selected?.issueTypes[0]?.id ?? "");
-            if (!value.projects.length) toast.warning("No accessible Jira projects were found."); else toast.success("Credentials verified. Choose a project and issue type.");
-          })}>Verify and load projects</Button>
+            if (!value.projects.length) toast.warning("No Jira projects with issue creation access were found.");
+          })}><RefreshCw />Load projects</Button>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2"><Label htmlFor="jira-project">Project</Label><select id="jira-project" className={selectClass} required value={projectKey} onChange={(event) => { setProjectKey(event.target.value); setIssueType(projects.find((item) => item.key === event.target.value)?.issueTypes[0]?.id ?? ""); }}><option value="">Select project</option>{!projects.length && projectKey && <option value={projectKey}>{projectKey} (saved)</option>}{projects.map((item) => <option key={item.key} value={item.key}>{item.name} ({item.key})</option>)}</select></div>
             <div className="space-y-2"><Label htmlFor="jira-type">Issue type</Label><select id="jira-type" className={selectClass} required value={issueType} onChange={(event) => setIssueType(event.target.value)}><option value="">Select issue type</option>{!project && issueType && <option value={issueType}>Saved issue type ({issueType})</option>}{project?.issueTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
           </div>
           <label className="flex items-start gap-2 text-sm"><Checkbox checked={autoFile} onCheckedChange={(checked) => setAutoFile(checked === true)} />Default to automatic filing when Jira is enabled for a run</label>
-          <div className="flex flex-wrap gap-2"><Button disabled={busy.jira || !jira.configured || !projectKey || !issueType}>Save Jira connection</Button>{jira.connected && <Button type="button" variant="outline" disabled={busy.jira} onClick={() => void disconnect("jira")}><Unplug />Disconnect Jira</Button>}</div>
+          <Button disabled={busy.jira || !cloudId || !projectKey || !issueType}>Save Jira connection</Button>
         </form>}
+        <div className="space-y-3 border-t pt-4">
+          <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Jira MCP</h3>{status(mcp)}</div>
+          <p className="text-sm text-muted-foreground">Authorize Atlassian Rovo separately to read a ticket’s summary and description for a test run. Use the same Jira site. Disconnecting one authorization leaves the other in place.</p>
+          {errors["jira-mcp"] && <p role="alert" className="text-sm text-destructive">{errors["jira-mcp"]}</p>}
+          {!mcp && errors["jira-mcp"] && <Button variant="outline" onClick={() => void load("jira-mcp")}>Retry MCP</Button>}
+          {mcp?.recoveryRequired && <p role="alert" className="text-sm text-destructive">Reconnect or remove unreadable MCP credentials.</p>}
+          {!jira?.connected && <p className="text-xs text-muted-foreground">Save a Jira project first to use MCP.</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={!mcp?.configured || !jira?.connected || busy["jira-mcp"]} onClick={() => authorize("jira-mcp")}><Link2 />{mcp?.connected ? "Reconnect Jira MCP" : "Connect Jira MCP"}</Button>
+            {(mcp?.connected || mcp?.recoveryRequired) && <Button variant="outline" disabled={busy["jira-mcp"]} onClick={() => void disconnect("jira-mcp")}><Unplug />Disconnect Jira MCP</Button>}
+          </div>
+        </div>
       </CardContent>
     </Card>
     <Card>

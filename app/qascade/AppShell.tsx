@@ -4,7 +4,7 @@ import { Fragment, Suspense, useEffect, useState, type MouseEventHandler, type R
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { BookOpen, ArrowUpRight, Bug, ChevronsUpDown, CircleHelp, Compass, GitCompareArrows, LayoutDashboard, ListChecks, LogOut, Moon, PlayCircle,
-  Plus, Radio, RefreshCw, Search, SearchCode, Settings, ShieldCheck, Sun, Workflow, type LucideIcon,
+  PanelsTopLeft, Plus, Radio, RefreshCw, Search, SearchCode, Settings, ShieldCheck, Sun, Workflow, type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
 import { useWorkspace } from "./data";
@@ -32,6 +32,7 @@ type Page = { href: string; label: string; icon: LucideIcon; hint: string };
 
 const WORKSPACE: Page[] = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard, hint: "Activity across your runs" },
+  { href: "/applications", label: "Applications", icon: PanelsTopLeft, hint: "Review test history, changes and regression by website" },
   { href: "/exploration", label: "QASCADE AI", icon: Plus, hint: "Describe what to test" },
   { href: "/exploration/live", label: "Live run", icon: Radio, hint: "Watch agents work" },
   { href: "/bugs", label: "Findings", icon: Bug, hint: "Agent-reported bugs" },

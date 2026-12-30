@@ -145,7 +145,7 @@ Being honest about this is part of the positioning:
 |---|---|---|
 | A deterministic gate on every PR | Playwright/Cypress + CI | Reproducible assertions, fast feedback, no model variance |
 | Broad regression coverage of known flows | A scripted or low-code suite | Cheaper per run at scale; explicit expected values |
-| Visual diffing at pixel level | A visual regression tool | QASCADE is not a pixel-diff system |
+| Visual diffing at pixel level | A visual regression tool | QASCADE compares suite assertion viewports, without automatic visual CI gates |
 | Uptime and alerting | Synthetic monitoring | Scheduled, integrated with on-call |
 | Native mobile app testing | A device cloud | QASCADE is web/Chromium only |
 | Load, stress or security testing | Specialized tools | QASCADE explicitly avoids destructive/load/security probing |

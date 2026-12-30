@@ -32,6 +32,7 @@ export type SelectedImpactTest = {
   expectations: { base: string | null; head: string | null };
 };
 export type ConnectedImpact = {
+  applicationOrigin?: string;
   id: string;
   repository: string;
   pullNumber: number;
@@ -59,5 +60,5 @@ export type ImpactComparison = {
   rows: { testId: string; title: string; base: string; head: string; change: "regression" | "resolved" | "unchanged" | "inconclusive"; baseCaseLinks: ImpactEvidence[]; headCaseLinks: ImpactEvidence[] }[];
 };
 
-export type ImpactSummary = Pick<ConnectedImpact, "id" | "repository" | "pullNumber" | "title" | "status" | "createdAt" | "headRunId" | "baseRunId">;
+export type ImpactSummary = Pick<ConnectedImpact, "id" | "repository" | "pullNumber" | "title" | "status" | "createdAt" | "headRunId" | "baseRunId"> & { origins: string[] };
 export type ImpactDetail = { impact: ConnectedImpact; comparison: ImpactComparison | null; headStatus?: string; baseStatus?: string };

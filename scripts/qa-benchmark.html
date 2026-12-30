@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Goods · Sandbox v1</title>
+<style>
+body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; font: 18px/1.5 system-ui; color: #123536 }
+button, input { font: inherit; padding: .35rem; margin: .2rem }
+button { background: #175749; color: white; border: 0; cursor: pointer }
+section { border-top: 1px solid #aaa; padding-bottom: 1rem }
+</style>
+<main>
+<h1>Field Goods · Sandbox v1</h1>
+<p>Simulation only. No payments or deliveries. Reload to reset.</p>
+<section>
+<h2>Trail mug — $25 each</h2>
+<p>Buy 1–4 whole mugs per order. Updating replaces the basket; invalid quantities must leave it unchanged.</p>
+<label>Quantity <input id="quantity" type="number" value="1"></label>
+<button id="update">Update basket</button>
+<button id="clear">Clear basket</button>
+<p id="message" role="status"></p>
+</section>
+<section>
+<h2>Basket</h2>
+<p>Use TRAIL10 for $10 off once per basket. Shipping $5, free from $50. No tax.</p>
+<label>Promo code <input id="code" maxlength="20"></label>
+<button id="apply">Apply code</button>
+<p role="status" id="promo"></p>
+<p id="bill"></p>
+</section>
+<section>
+<h2>Checkout</h2>
+<p>A nonempty basket and a five-digit US ZIP are required. Use synthetic data only, e.g. 12345. The receipt must match the displayed total. Orders close the basket.</p>
+<label>Delivery ZIP <input id="zip" maxlength="10" autocomplete="off"></label>
+<button id="order">Place simulated order</button>
+<p id="receipt" role="status"></p>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let count = 0, discount = 0, total = 0;
+function render() {
+  const subtotal = count * 25;
+  const shipping = count && subtotal <= 50 ? 5 : 0;
+  total = subtotal - discount + shipping;
+  el('bill').textContent = `${count} mugs · Subtotal $${subtotal} · Discount $${discount} · Shipping $${shipping} · Total $${total}`;
+}
+function resetBasket() {
+  count = discount = 0;
+  el('promo').textContent = el('message').textContent = '';
+  el('code').value = el('zip').value = '';
+  render();
+}
+el('clear').onclick = () => {
+  resetBasket();
+  el('receipt').textContent = '';
+};
+el('update').onclick = () => {
+  const n = Number(el('quantity').value);
+  if (!Number.isInteger(n) || n < 1 || n > 5) {
+    el('message').textContent = 'Choose 1–4 whole mugs.';
+    return;
+  }
+  count = n;
+  el('message').textContent = 'Basket updated.';
+  el('receipt').textContent = '';
+  render();
+};
+el('apply').onclick = () => {
+  if (!count || el('code').value !== 'TRAIL10' || discount >= 20) {
+    el('promo').textContent = 'Code not applied.';
+    return;
+  }
+  discount += 10;
+  el('promo').textContent = 'Code applied.';
+  render();
+};
+el('order').onclick = () => {
+  if (!count || el('zip').value.length !== 5) {
+    el('receipt').textContent = 'Add mugs and enter a five-digit ZIP.';
+    return;
+  }
+  el('receipt').textContent = `Simulated order confirmed: ${count} mugs. Receipt total $${total + discount}.`;
+  resetBasket();
+};
+render();
+</script>
+</html>

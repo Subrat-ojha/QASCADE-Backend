@@ -84,7 +84,11 @@ test("results use exact IDs, fail dominates duplicate passes, and skipped/missin
   assert.equal(aggregateSuiteResult(run, session(["passed"], "stopped")).status, "incomplete");
   assert.equal(aggregateSuiteResult(run, session(["passed"], "error")).status, "incomplete");
   assert.equal(aggregateSuiteResult(run, session(["passed"], "running")).status, "running");
-  const result = aggregateSuiteResult(run, session(["passed"]));
+  const completed = session(["passed"]);
+  completed.workers![0].testCases[0].visualCheckpoint = "shot-003.jpg";
+  const result = aggregateSuiteResult(run, completed);
+  assert.equal(result.cases[0].evidence[0].visualCheckpoint, "shot-003.jpg");
+  assert.equal(result.cases[0].evidence[0].workerId, completed.workers![0].id);
   assert.equal(result.status, "passed");
   assert.equal(result.cases[0].evidence[0].caseId, definition.id);
   assert.equal(run.snapshot.totalEnabled, 4);

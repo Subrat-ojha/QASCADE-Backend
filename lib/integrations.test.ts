@@ -8,7 +8,7 @@ type Row = { id: string; owner_id: string; provider: string; external_account_id
 function fixture() {
   let now = Date.now();
   const rows = new Map<string, Row>();
-  const states = new Map<string, { owner: string; provider: string; verifier: string; return_to: string; expires: number; consumed: boolean }>();
+  const states = new Map<string, { owner: string; provider: string; verifier: string; return_to: string; client_id: unknown; expires: number; consumed: boolean }>();
   let beforeUpdate: (() => void) | undefined;
   const db = (async (sql: string, values: unknown[] = []) => {
     const result: unknown[] = [];
@@ -52,11 +52,11 @@ function fixture() {
       rows.delete(key);
       for (const [hash, state] of states) if (state.owner === values[0] && state.provider === values[1]) states.delete(hash);
     } else if (sql.startsWith("insert into qa_integration_oauth_states")) {
-      states.set(String(values[0]), { owner: String(values[1]), provider: String(values[2]), verifier: String(values[3]), return_to: String(values[4]), expires: (values[5] as Date).getTime(), consumed: false }); count = 1;
+      states.set(String(values[0]), { owner: String(values[1]), provider: String(values[2]), verifier: String(values[3]), return_to: String(values[4]), client_id: values[6], expires: (values[5] as Date).getTime(), consumed: false }); count = 1;
     } else if (sql.includes("qa_integration_oauth_states") && sql.includes("state_hash =")) {
       const state = states.get(String(values[0]));
       if (state && !state.consumed && state.owner === values[1] && state.provider === values[2] && state.expires > now) {
-        result.push({ verifier: state.verifier, return_to: state.return_to }); count = 1;
+        result.push({ verifier: state.verifier, return_to: state.return_to, client_id: state.client_id }); count = 1;
         if (sql.startsWith("update qa_integration_oauth_states")) state.consumed = true;
       }
     } else if (sql.startsWith("delete from qa_integration_oauth_states")) {
@@ -105,6 +105,15 @@ test("connections preserve identity on settings changes and rotate after account
   assert.equal(await f.store.get("alice", "jira"), null);
   assert.ok(await f.store.get("bob", "jira"));
   assert.notEqual(await f.store.save("alice", "jira", value), replacement);
+});
+
+test("Jira REST and MCP authorizations cannot consume each other's attempts", async () => {
+  const { store } = fixture();
+  const mcp = await store.beginState("alice", "jira-mcp", undefined, "registered-client");
+  const rest = await store.beginState("alice", "jira");
+  await assert.rejects(store.consumeState("alice", "jira", mcp), /expired/);
+  assert.equal((await store.consumeState("alice", "jira-mcp", mcp)).clientId, "registered-client");
+  assert.equal((await store.consumeState("alice", "jira", rest)).clientId, undefined);
 });
 
 test("OAuth state is owner/provider-bound, expires, is single use, and only allows fixed return paths", async () => {

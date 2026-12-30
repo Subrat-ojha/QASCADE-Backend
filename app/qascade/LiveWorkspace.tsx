@@ -6,11 +6,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, BookOpen, Bug, ChevronDown, CircleDollarSign, Info, Layers, ListChecks, Loader2, Radar, RotateCcw, Square } from "lucide-react";
 import { cn } from "cn";
 import { stopRun, useSession, useWorkspace } from "./data";
-import { countCases, findingHref, findingKey, formatCost, formatTokens, runCostParts, runTitle } from "./format";
+import { artifactUrl, countCases, findingHref, findingKey, formatCost, formatTokens, runCostParts, runTitle } from "./format";
 import type { Session } from "@/lib/types";
-import RunMedia from "./RunMedia";
+import RunMedia, { NoAgentSession } from "./RunMedia";
 import SessionLog from "./SessionLog";
 import GuidanceBox from "./GuidanceBox";
+import StrategyReview from "./StrategyReview";
 import { LogoMark } from "./components/ui/Logo";
 import { SeverityBadge, StatusBadge } from "./components/ui/Badge";
 import { EmptyState } from "./components/ui/Primitives";
@@ -51,7 +52,7 @@ export default function LiveWorkspace() {
   }, [workers, lastActivity]);
   const selectedWorkerId = follow ? activeWorkerId ?? workers?.find((worker) => worker.status === "queued")?.id ?? workers?.[0]?.id : selection.workerId;
   const worker = workers?.find((item) => item.id === selectedWorkerId);
-  const child = useSession(worker && worker.status !== "queued" ? worker.id : null);
+  const child = useSession(worker?.hasSession ? worker.id : null);
   const media = workers ? child.session : run;
   const [stopOpen, setStopOpen] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -85,7 +86,9 @@ export default function LiveWorkspace() {
   );
 
   const counts = countCases(run);
-  const resolved = counts ? counts.passed + counts.failed + counts.blocked + counts.not_applicable : 0;
+  const discovery = worker && !worker.hasSession && run.status !== "running" && !run.videos.length
+    ? run.events.find(event => event.type === "step" && !event.workerId && event.workerName === "Discovery" && event.screenshot)
+    : undefined;
   const stopping = stopState?.id === run.id && !stopState.error && run.status === "running";
   const activeCount = workers?.filter((item) => item.status === "running").length ?? 0;
 
@@ -99,16 +102,17 @@ export default function LiveWorkspace() {
         </div>
       </div>
       <div className="flex min-w-[180px] max-w-sm flex-1 items-center gap-3">
-        {counts ? <><CaseProgressStrip cases={workers ? workers.flatMap((item) => item.testCases) : run.testCases ?? []} /><span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{resolved}/{counts.total} cases resolved</span></> : <span className="text-xs text-muted-foreground">Legacy case tracking unknown</span>}
+        {counts ? <><CaseProgressStrip cases={workers ? workers.flatMap((item) => item.testCases) : run.testCases ?? []} /><span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{counts.passed + counts.failed}/{counts.total} tested{counts.blocked > 0 && ` · ${counts.blocked} blocked`}</span></> : <span className="text-xs text-muted-foreground">Legacy case tracking unknown</span>}
       </div>
       <div className="ml-auto flex items-center gap-2">
+        {(run.strategy || run.status !== "running") && <StrategyReview key={run.id} run={run} />}
         <Button variant="outline" size="sm" asChild><Link href={`/exploration?from=${encodeURIComponent(run.id)}`}><RotateCcw />Reuse brief</Link></Button>
         {run.status === "running" && <Button variant="outline" size="sm" className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={stopping} onClick={() => setStopOpen(true)}>{stopping ? <Loader2 className="animate-spin" /> : <Square />}{stopping ? "Stopping…" : "Stop run"}</Button>}
       </div>
     </div>
     {stopState?.id === run.id && <div role="status" className={cn("border-b px-4 py-2 text-xs", stopState.error ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-800 dark:text-amber-300")}>{stopState.error ? <>{stopState.error} <Button variant="link" size="xs" className="h-auto p-0 text-inherit underline" onClick={stop}>Retry stop request</Button></> : run.status === "running" ? stopState.phase === "requesting" ? "Sending stop request…" : "Stop requested. Agents are closing browsers and finalizing evidence; the run stays running until cleanup finishes." : "Run ended. Available evidence and reported findings have been kept."}</div>}
-    {(run.status !== "running" || run.jira || run.knowledge) && <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-4 py-1 text-xs text-muted-foreground [&>*+*]:border-l [&>*+*]:pl-3">
-      {run.status !== "running" && <RunCost run={run} />}
+    {(run.status !== "running" || run.runUsage || run.jira || run.knowledge) && <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-4 py-1 text-xs text-muted-foreground [&>*+*]:border-l [&>*+*]:pl-3">
+      {(run.status !== "running" || run.runUsage) && <RunCost run={run} />}
       {run.jira && <RunJira run={run} />}
       {run.knowledge && <div className="flex min-w-0 items-center gap-1.5"><BookOpen className="size-3.5 shrink-0 text-primary" /><span className="font-medium text-foreground">Knowledge</span><Link href={`/knowledge?kb=${encodeURIComponent(run.knowledge.id)}`} className="max-w-[200px] truncate font-medium text-primary underline-offset-2 hover:underline">{run.knowledge.name}</Link><span className="tabular-nums">rev {run.knowledge.revision} · {run.knowledge.requirementIds.length} {run.knowledge.requirementIds.length === 1 ? "req" : "reqs"}</span><Hint>Frozen at run start and used as the oracle for expected behaviour. Later edits do not change this run.</Hint></div>}
     </div>}
@@ -143,7 +147,16 @@ export default function LiveWorkspace() {
 
         <div className="flex min-h-0 flex-1 flex-col p-3">
           {workers?.length === 0 ? <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><EmptyState icon={Layers} title={run.status === "running" ? "Planning specialist agents" : "No agents were planned"} body="A browser preview is available once an agent starts." /></div>
-            : worker?.status === "queued" ? <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><EmptyState icon={Radar} title="Agent queued" body="This agent is waiting for an execution slot. Its browser has not started." /></div>
+            : worker && !worker.hasSession ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-xl border bg-card">
+              <NoAgentSession run={run} />
+              {run.status !== "running" && run.videos.length > 0 ? <section className="px-3 pb-3">
+                <h2 className="mb-2 text-sm font-medium">Initial site inspection · not an agent recording</h2>
+                <RunMedia session={run} />
+              </section> : discovery?.type === "step" && discovery.screenshot && <figure className="px-3 pb-3">
+                <figcaption className="mb-2 text-sm font-medium">Initial site inspection · before testing</figcaption>
+                <img className="w-full rounded-md border" src={artifactUrl(run.id, discovery.screenshot)} alt="Page captured during discovery" />
+              </figure>}
+            </div>
             : child.error && workers ? <ErrorState message={child.error} onRetry={child.refresh} />
             : media ? <RunMedia key={media.id} session={media} fill />
             : <div className="flex flex-1 items-center justify-center rounded-xl border bg-card"><LoadingState label="Loading agent browser session…" /></div>}
@@ -189,7 +202,7 @@ function Hint({ children }: { children: ReactNode }) {
   return <Tooltip><TooltipTrigger asChild><button type="button" aria-label="More information" className="inline-flex shrink-0 rounded-full text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><Info className="size-3.5" /></button></TooltipTrigger><TooltipContent className="max-w-xs">{children}</TooltipContent></Tooltip>;
 }
 
-/** Estimated model cost of an ended run: its planning calls plus every agent's calls. */
+/** Estimated cost from reported usage across the run and its agents. */
 function RunCost({ run }: { run: Session }) {
   const { usage, cost, perAgent } = runCostParts(run);
   return <div className="flex items-center gap-1.5">
@@ -213,6 +226,7 @@ function RunJira({ run }: { run: Session }) {
   const outcome = (name: "reproduced" | "not_reproduced" | "unverified") => sync?.retested.filter((item) => item.outcome === name) ?? [];
   return <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
     <span className="flex items-center gap-1.5 font-medium text-foreground"><ListChecks className="size-3.5 text-primary" />Jira</span>
+    {jira.reference && <span className="max-w-full truncate" title={jira.reference.summary}>Requirements from {issueLink(jira.reference.key, `${jira.baseUrl}/browse/${jira.reference.key}`)} · {jira.reference.summary}</span>}
     {jira.loadError ? <span className="text-destructive">Could not load Jira issues: {jira.loadError}</span>
       : !sync ? <>
         {jira.retestKnown && <span>{known.length ? <>Verifying {known.length} fixed {known.length === 1 ? "issue" : "issues"}: {join(known.map((issue) => issueLink(issue.key, issue.url)))}</> : run.status === "running" && !jira.knownIssues ? "Loading Jira issues…" : "No issues marked fixed to verify"}</span>}

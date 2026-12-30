@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type Tab = "activity" | "cases" | "inbox" | "console" | "network" | "controls";
-type ActivityKind = "prompt" | "guidance" | "message" | "action" | "finding" | "error";
+type ActivityKind = "prompt" | "guidance" | "message" | "action" | "finding" | "error" | "trace";
 
 type ActivityRow = {
   key: string;
@@ -51,6 +51,7 @@ const kindLabel: Record<ActivityKind, string> = {
   action: "ACTION",
   finding: "FINDING",
   error: "ERROR",
+  trace: "STAGE",
 };
 
 const kindColor: Record<ActivityKind, string> = {
@@ -60,6 +61,7 @@ const kindColor: Record<ActivityKind, string> = {
   action: "bg-primary/10 text-primary",
   finding: "bg-destructive/10 text-destructive",
   error: "bg-destructive/10 text-destructive",
+  trace: "bg-primary/10 text-primary",
 };
 
 const levelColor: Record<ConsoleLevel, string> = {
@@ -92,6 +94,7 @@ export default function SessionLog({
   const [tab, setTab] = useState<Tab>("activity");
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
+  const [stagesOnly, setStagesOnly] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastTab = useRef<Tab>("activity");
@@ -116,7 +119,7 @@ export default function SessionLog({
         rows.push({
           key: `s${index}`,
           at: event.at,
-          kind: "action",
+          kind: event.ok ? "action" : "error",
           text: event.label,
           worker: name,
           detail: event.detail,
@@ -135,6 +138,19 @@ export default function SessionLog({
           worker: name,
           bugId: event.bugId,
         });
+      } else if (event.type === "trace") {
+        rows.push({
+          key: `t${index}`,
+          at: event.at,
+          kind: "trace",
+          text: `${event.text} · ${event.status}`,
+          worker: name ? `${name} · ${event.phase}` : event.phase,
+          detail: [
+            event.detail,
+            event.durationMs !== undefined ? `Duration: ${event.durationMs} ms` : "",
+            event.usage ? `Tokens: ${event.usage.input} in / ${event.usage.output} out` : "",
+          ].filter(Boolean).join("\n"),
+        });
       } else {
         rows.push({ key: `e${index}`, at: event.at, kind: "error", text: event.text, worker: name });
       }
@@ -144,10 +160,11 @@ export default function SessionLog({
 
   const needle = query.trim().toLowerCase();
   const visibleActivity = useMemo(
-    () => needle
-      ? activity.filter((row) => `${row.kind} ${row.text} ${row.detail ?? ""} ${row.worker ?? ""}`.toLowerCase().includes(needle))
+    () => needle || stagesOnly
+      ? activity.filter(row => (!stagesOnly || row.kind === "trace" || row.kind === "error") &&
+          (!needle || `${kindLabel[row.kind]} ${row.text} ${row.detail ?? ""} ${row.worker ?? ""}`.toLowerCase().includes(needle)))
       : activity,
-    [activity, needle],
+    [activity, needle, stagesOnly],
   );
   const visibleTests = useMemo(
     () => needle
@@ -190,8 +207,8 @@ export default function SessionLog({
       return;
     }
     if (changed) container.scrollTop = follow ? container.scrollHeight : 0;
-    else if (follow) container.scrollTop = container.scrollHeight;
-  }, [follow, tab, activityRows.length, consoleRows.length, networkRows.length, visibleTests.length, needle]);
+    else if (follow && !expanded) container.scrollTop = container.scrollHeight;
+  }, [follow, tab, activityRows.length, consoleRows.length, networkRows.length, visibleTests.length, needle, expanded]);
 
   function selectTab(next: Tab) {
     setTab(next);
@@ -234,7 +251,7 @@ export default function SessionLog({
     }
   }
 
-  const clearFilter = <Button variant="outline" size="sm" onClick={() => setQuery("")}>Clear filter</Button>;
+  const clearFilter = <Button variant="outline" size="sm" onClick={() => { setQuery(""); setStagesOnly(false); }}>Clear filter</Button>;
   const th = "sticky top-0 z-10 bg-background px-2 py-2 text-left text-xs font-medium text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]";
   const pending = (icon: typeof Terminal, what: string) => logsLoading
     ? <EmptyState icon={Loader2} title={`Loading ${what}`} body="Waiting for the selected agent's session to load." />
@@ -272,6 +289,7 @@ export default function SessionLog({
             {query && <Button variant="ghost" size="icon-xs" onClick={() => setQuery("")} aria-label="Clear filter" className="absolute top-1/2 right-1 -translate-y-1/2"><X /></Button>}
           </div>
           {(tab === "console" || tab === "network" || tab === "inbox") && <span className="hidden max-w-[120px] shrink-0 truncate text-xs text-muted-foreground sm:inline" title={`${workerName} · ${worker ? worker.status : run.status}`}>{workerName}</span>}
+          {tab === "activity" && <Button variant={stagesOnly ? "secondary" : "outline"} size="sm" aria-pressed={stagesOnly} onClick={() => { setStagesOnly(!stagesOnly); setExpanded(null); }}>Stages</Button>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" size="icon-sm" aria-label="Log actions"><MoreHorizontal /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
@@ -307,10 +325,10 @@ export default function SessionLog({
                       {row.screenshot && (
                         <Button variant="ghost" size="icon-xs" asChild className="shrink-0 text-muted-foreground"><a href={artifactUrl(row.screenshotSession ?? run.id, row.screenshot)} target="_blank" rel="noreferrer" aria-label="Open step screenshot"><Camera /></a></Button>
                       )}
-                      {canExpand && <ChevronDown className={cn("mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />}
+                      {canExpand && <Button variant="ghost" size="icon-xs" aria-label={`Details: ${row.text}`} aria-expanded={open} onClick={() => setExpanded(open ? null : row.key)}><ChevronDown className={cn("transition-transform", open && "rotate-180")} /></Button>}
                     </div>
                     {open && (
-                      <div className="mt-2 ml-[134px] rounded-md border bg-muted/40 p-2.5">
+                      <div className="mt-2 rounded-md border bg-muted/40 p-2.5">
                         <pre className="max-h-72 overflow-auto font-sans text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{row.detail}</pre>
                         {row.screenshot && <img src={artifactUrl(row.screenshotSession ?? run.id, row.screenshot)} alt={`Step evidence: ${row.text}`} loading="lazy" className="mt-2 w-full rounded-md border" />}
                       </div>
@@ -335,6 +353,12 @@ export default function SessionLog({
                 <article key={`${test.workerId}-${test.id}`} className="rounded-lg border bg-card p-3 shadow-xs">
                   <div className="flex items-start gap-2"><span className="flex-1 text-sm font-medium">{test.title}</span><StatusBadge status={test.status} /></div>
                   <p className="mt-1 text-xs text-muted-foreground">{test.workerName} · <span className="font-mono">{test.id}</span></p>
+                  {test.qa && <div className="mt-2 space-y-1 border-l-2 border-primary/40 pl-2 text-xs">
+                    <p>Planned technique: {test.qa.technique} · Impact {test.qa.impact} × likelihood {test.qa.likelihood}</p>
+                    <p>Risk: {test.qa.risk}</p>
+                    <p>Expected: {test.qa.oracle}</p>
+                    {!!test.qa.requirementIds.length && <p>Requirements: {test.qa.requirementIds.join(", ")}</p>}
+                  </div>}
                   {test.notes && <p className="mt-2 text-xs whitespace-pre-wrap text-muted-foreground">{test.notes}</p>}
                   {test.status === "failed" && !test.bugIds?.length && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">This failed case has no reported finding, so no focused bug video was captured. Re-run the case to record a finding and clip.</p>}
                   {!!test.bugIds?.length && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">{test.bugIds.map((id) => <Link key={id} href={findingHref(run.id, id)} className="text-xs font-medium text-primary hover:underline">{findingKey(run.id, id)}</Link>)}</div>}
@@ -462,13 +486,13 @@ export default function SessionLog({
               <h3 className={sectionTitle}>Actions</h3>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" size="sm" className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={run.status !== "running"} onClick={onStopRequest}><Square />Stop run</Button>
-                {run.status !== "running" && <Button variant="outline" size="sm" asChild><a href={artifactUrl(worker?.id ?? run.id, "report.md")} target="_blank" rel="noopener noreferrer"><Download />Open report</a></Button>}
+                {run.status !== "running" && (!worker || worker.hasSession) && <Button variant="outline" size="sm" asChild><a href={artifactUrl(worker?.id ?? run.id, "report.md")} target="_blank" rel="noopener noreferrer"><Download />Open report</a></Button>}
               </div>
               <div className="mt-3 space-y-1 text-xs">
-                {(logsSession?.videos ?? run.videos).map((video) => (
+                {logsSession?.videos.map((video) => (
                   <a key={video} href={artifactUrl(logsSession?.id ?? run.id, video)} target="_blank" rel="noreferrer" className="block truncate font-mono text-primary hover:underline">{video}</a>
                 ))}
-                {!(logsSession?.videos ?? run.videos).length && <p className="text-muted-foreground">{run.status === "running" ? "Recordings finalize when the agent closes." : "No finalized recordings are available."}</p>}
+                {!logsSession?.videos.length && <p className="text-muted-foreground">{run.status === "running" ? "Recordings finalize when the agent closes." : "No finalized agent recordings are available."}</p>}
               </div>
             </section>
 

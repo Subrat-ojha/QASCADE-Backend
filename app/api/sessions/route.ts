@@ -4,6 +4,7 @@ import type { FixtureUpload } from "@/lib/agent";
 import { requireUser, unauthorized } from "@/lib/auth/guard";
 import { RunRequestError, startOwnedRun } from "@/lib/run-start";
 import { listSessions } from "@/lib/store";
+import { isSameOriginRequest } from "@/lib/request-origin";
 
 const MAX_FIXTURES = 5;
 const MAX_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -20,6 +21,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOriginRequest(request)) return fail("Cross-origin requests are not allowed.", 403);
   const user = await requireUser();
   if (!user) return unauthorized();
 
@@ -29,6 +31,8 @@ export async function POST(request: Request) {
   let suppliedCredentials: unknown;
   let suppliedJira: unknown;
   let suppliedKnowledge: unknown;
+  let reviewStrategy: unknown;
+  let useMemory: unknown;
   const fixtures: FixtureUpload[] = [];
 
   if (contentType.includes("multipart/form-data")) {
@@ -36,6 +40,15 @@ export async function POST(request: Request) {
     try { form = await request.formData(); }
     catch { return fail("The upload could not be read. Try again."); }
     prompt = form.get("prompt");
+    if (form.has("reviewStrategy")) {
+      if (form.get("reviewStrategy") !== "true" && form.get("reviewStrategy") !== "false") return fail("Invalid strategy review option.");
+      reviewStrategy = form.get("reviewStrategy") === "true";
+    }
+    const memory = form.getAll("useMemory");
+    if (memory.length) {
+      if (memory.length !== 1 || (memory[0] !== "true" && memory[0] !== "false")) return fail("Invalid QA memory option.");
+      useMemory = memory[0] === "true";
+    }
     const rawOptions = form.get("options");
     if (typeof rawOptions === "string" && rawOptions.trim()) {
       try { suppliedOptions = JSON.parse(rawOptions); }
@@ -72,10 +85,12 @@ export async function POST(request: Request) {
     suppliedCredentials = record.credentials;
     suppliedJira = record.jira;
     suppliedKnowledge = record.knowledgeBaseId;
+    reviewStrategy = record.reviewStrategy;
+    useMemory = record.useMemory;
   }
 
   try {
-    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, jira: suppliedJira, knowledgeBaseId: suppliedKnowledge, fixtures });
+    const session = await startOwnedRun(user.id, { prompt, options: suppliedOptions, credentials: suppliedCredentials, jira: suppliedJira, knowledgeBaseId: suppliedKnowledge, fixtures, reviewStrategy, useMemory });
     return Response.json({ id: session.id });
   } catch (error) {
     if (error instanceof RunRequestError) return fail(error.message, error.status);

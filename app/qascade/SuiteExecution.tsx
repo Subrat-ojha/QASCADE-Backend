@@ -4,7 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink, RotateCcw, Square } from "lucide-react";
 import { toast } from "sonner";
-import type { SuiteExecution } from "@/lib/suite-types";
+import type { SuiteExecution, SuiteExecutionSummary } from "@/lib/suite-types";
+import VisualRegression from "./VisualRegression";
 import { requestJson, stopRun, useRegressionExecution, useWorkspace } from "./data";
 import { findingHref, formatDate, runHref } from "./format";
 import { ErrorState, LoadingState } from "./components/ui/Feedback";
@@ -13,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-export default function SuiteExecutionView({ suiteId, executionId, onExecution, refreshSuite }: { suiteId: string; executionId: string; onExecution: (id: string) => void; refreshSuite: () => Promise<void> }) {
+export default function SuiteExecutionView({ suiteId, executionId, history, onExecution, refreshSuite }: { suiteId: string; executionId: string; history: SuiteExecutionSummary[]; onExecution: (id: string) => void; refreshSuite: () => Promise<void> }) {
   const resource = useRegressionExecution(suiteId, executionId);
   const workspace = useWorkspace();
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,8 @@ export default function SuiteExecutionView({ suiteId, executionId, onExecution, 
     {execution.error && <ErrorState message={execution.error} />}
     <div className="flex flex-wrap gap-2">{result && <><Badge variant="outline">{result.passed} passed</Badge><Badge variant={result.failed ? "destructive" : "outline"}>{result.failed} failed</Badge><Badge variant="outline">{result.blocked} blocked</Badge><Badge variant="outline">{result.unverified} unverified</Badge></>}{execution.sessionId && <Button asChild variant="outline" size="sm"><Link href={runHref(execution.sessionId)}><ExternalLink />Browser, activity and artifacts</Link></Button>}{running && execution.sessionId && <Button variant="outline" size="sm" disabled={busy} onClick={stop}><Square />Stop</Button>}{retryable && <Button variant="outline" size="sm" disabled={busy} onClick={retry}><RotateCcw />Retry failed / blocked assertions</Button>}</div>
     {error && <ErrorState message={error} />}
-    <p className="text-xs text-muted-foreground">Results match stable case IDs, not an agent's summary. Missing, skipped, blocked and stopped checks are never inferred as passed. Tests in a worker share its browser; this is not deterministic recording replay or a pixel baseline comparison.</p>
+    <p className="text-xs text-muted-foreground">Results match stable case IDs, not an agent's summary. Missing, skipped, blocked and stopped checks are never inferred as passed. Tests in a worker share its browser; this is not deterministic recording replay.</p>
+    {!running && result && <VisualRegression execution={execution} history={history} />}
     <div className="space-y-3">{execution.snapshot.cases.map((definition) => {
       const observed = result?.cases.find((test) => test.id === definition.id);
       return <details key={definition.id} className="rounded-md border p-4"><summary className="cursor-pointer text-sm font-medium"><span className="mr-2">{definition.title}</span><Badge variant={observed?.status === "failed" ? "destructive" : "outline"}>{observed?.status ?? (running ? "pending" : "not recorded")}</Badge></summary><div className="mt-3 space-y-3 text-sm"><p className="font-mono text-xs text-muted-foreground">{definition.id}</p>{definition.preconditions && <p className="whitespace-pre-wrap"><strong>Preconditions: </strong>{definition.preconditions}</p>}<ol className="list-decimal space-y-1 pl-5">{definition.steps.map((step, index) => <li key={index}>{step}</li>)}</ol><p className="whitespace-pre-wrap"><strong>Expected: </strong>{definition.expectedResult}</p><div className="space-y-2">{observed?.notes.map((note, index) => <p key={index} className="rounded-md bg-muted p-3 whitespace-pre-wrap text-muted-foreground">{note}</p>)}</div><div className="flex flex-wrap gap-3">{observed?.evidence.map((evidence, index) => <div key={index} className="flex flex-wrap gap-3"><Link className="text-xs text-primary underline" href={`/scenarios?session=${encodeURIComponent(evidence.sessionId)}&worker=${encodeURIComponent(evidence.workerId)}&open=${encodeURIComponent(evidence.caseId)}`}>Case evidence {index + 1}</Link>{evidence.bugIds.map((id) => <Link key={id} className="text-xs text-primary underline" href={findingHref(evidence.sessionId, id)}>Finding #{id}</Link>)}</div>)}</div></div></details>;

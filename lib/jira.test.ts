@@ -7,7 +7,7 @@ import { jiraRetestWorker, knownIssuesBlock, retestTargets, syncRunToJira } from
 import type { Bug, Session } from "./types";
 
 const bug: Bug = { id: 1, title: "Checkout <script>fails</script>", severity: "high", description: "Untrusted page text", steps: ["Open checkout", "Submit"], expected: "Order created", actual: "Error shown", url: "https://shop.example/checkout" };
-const config: JiraConfig = { connectionId: "connection-id", baseUrl: "https://team.atlassian.net", email: "owner@example.com", token: "private-token", projectKey: "QA", issueType: "10001", autoFile: true, appUrl: "https://qa.example" };
+const config: JiraConfig = { connectionId: "connection-id", baseUrl: "https://team.atlassian.net", cloudId: "cloud-id", accessToken: "private-token", projectKey: "QA", issueType: "10001", autoFile: true, appUrl: "https://qa.example" };
 function run(): Session {
   return { id: "run-id", ownerId: "owner", prompt: "Test checkout", createdAt: 1, status: "complete", events: [], bugs: [bug], videos: [], jira: { retestKnown: true, autoFile: true, connectionId: config.connectionId, baseUrl: config.baseUrl, projectKey: config.projectKey, issueType: config.issueType } };
 }
@@ -26,7 +26,7 @@ test("filing uses an issue type ID and text-only evidence, and never sends crede
   assert.deepEqual(body.fields.issuetype, { id: "10001" });
   assert.deepEqual(body.fields.labels, ["qascade", "qascade-severity-high", "release"]);
   assert.ok(JSON.stringify(body.fields.description).includes("Untrusted page text"));
-  assert.ok(!JSON.stringify(body).includes(config.token));
+  assert.ok(!JSON.stringify(body).includes(config.accessToken));
 });
 
 test("a disconnected run cannot search, comment, file, or trigger model duplicate matching", async (t) => {
@@ -91,6 +91,17 @@ test("only issues marked fixed are retested; won't-do style resolutions are skip
   assert.match(worker.testCases[0].title, /^Verify fix QA-1/);
   assert.match(worker.scope ?? "", /marked fixed/);
   assert.match(knownIssuesBlock([...fixed.slice(0, 1), ...open]), /"markedFixed":true[^]*"markedFixed":false/);
+});
+
+test("inconclusive or conflicting independent checks prevent automatic filing", async t => {
+  t.mock.method(jiraConnection, "getJiraConfig", async () => config);
+  const session = run();
+  session.bugs = (["inconclusive", "not_reproduced"] as const).map((status, index) => ({
+    ...bug, id: index + 1, verification: { status, workerId: "verifier", notes: "No equivalent failure observed" },
+  }));
+  const sync = await syncRunToJira(session);
+  assert.deepEqual(sync.filed, []);
+  assert.equal(sync.errors.filter(error => error.includes("Not auto-filed")).length, 2);
 });
 
 test("the end-of-run sync comments only on fixed issues and links findings that match an open issue instead of filing them", async (t) => {

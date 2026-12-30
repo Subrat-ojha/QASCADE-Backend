@@ -23,6 +23,8 @@ create table if not exists qa_sessions (
 alter table qa_sessions add column if not exists tokens_in bigint not null default 0;
 alter table qa_sessions add column if not exists tokens_out bigint not null default 0;
 alter table qa_sessions add column if not exists llm_calls integer not null default 0;
+-- Owner approval arrives while the queue worker owns the session payload.
+alter table qa_sessions add column if not exists strategy_approval text;
 
 create index if not exists qa_sessions_owner_created_idx
   on qa_sessions (owner_id, created_at desc);
@@ -91,7 +93,7 @@ create table if not exists qa_run_credentials (
 create table if not exists qa_integration_connections (
   id uuid primary key default gen_random_uuid(),
   owner_id text not null,
-  provider text not null check (provider in ('jira', 'github', 'slack')),
+  provider text not null,
   external_account_id text not null,
   display_name text not null,
   ciphertext text not null,
@@ -104,13 +106,20 @@ create table if not exists qa_integration_connections (
 create table if not exists qa_integration_oauth_states (
   state_hash text primary key,
   owner_id text not null,
-  provider text not null check (provider in ('jira', 'github', 'slack')),
+  provider text not null,
   verifier text not null,
   return_to text not null,
   consumed_at timestamptz,
   expires_at timestamptz not null
 );
 alter table qa_integration_oauth_states add column if not exists consumed_at timestamptz;
+alter table qa_integration_oauth_states add column if not exists client_id text;
+alter table qa_integration_connections
+  drop constraint if exists qa_integration_connections_provider_check,
+  add constraint qa_integration_connections_provider_check check (provider in ('jira', 'jira-mcp', 'github', 'slack'));
+alter table qa_integration_oauth_states
+  drop constraint if exists qa_integration_oauth_states_provider_check,
+  add constraint qa_integration_oauth_states_provider_check check (provider in ('jira', 'jira-mcp', 'github', 'slack'));
 create index if not exists qa_integration_oauth_states_expiry_idx on qa_integration_oauth_states (expires_at);
 
 -- Historical delivery claims survive disconnect and never contain credentials.

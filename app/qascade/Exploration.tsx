@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowUpRight, BookOpen, ChevronDown, Globe, KeyRound, ListChecks, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, BookOpen, ChevronDown, ClipboardCheck, Globe, KeyRound, ListChecks, MessageSquarePlus, Paperclip, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
 import { cn } from "cn";
 import { createRun, useKnowledgeList, useSession, useWorkspace, type JiraRunRequest } from "./data";
 import { relativeTime, runHref, runTitle } from "./format";
@@ -44,10 +44,12 @@ export default function Exploration() {
   const note = params.get("note");
   const source = useSession(from);
   const { sessions, runtime, loading, error, runtimeError, refresh } = useWorkspace();
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() => from ? "" : targetUrls(params.get("app") ?? "")[0] ?? "");
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
   const [askForTarget, setAskForTarget] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [reviewStrategy, setReviewStrategy] = useState(false);
+  const [useMemory, setUseMemory] = useState(false);
   const [sent, setSent] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -59,6 +61,7 @@ export default function Exploration() {
   const knowledgeList = useKnowledgeList();
   const knowledgeBases = knowledgeList.data?.knowledge ?? [];
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [qaOptionsOpen, setQaOptionsOpen] = useState(false);
   const [knowledgeId, setKnowledgeId] = useState("");
   const knowledge = knowledgeBases.find((item) => item.id === knowledgeId);
   function updateJira(next: JiraRunRequest) {
@@ -66,7 +69,8 @@ export default function Exploration() {
     setStartError(null);
   }
   const jiraProject = runtime?.jira.configured ? runtime.jira.projectKey : undefined;
-  const jiraOn = Boolean(jiraEnabled && jiraProject && (jira.retestKnown || jira.autoFile));
+  const issueKey = jira.issueKey?.trim().toUpperCase();
+  const jiraOn = Boolean(issueKey || (jiraEnabled && (jira.retestKnown || jira.autoFile)));
   const copied = useRef<string | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const fixtureInput = useRef<HTMLInputElement>(null);
@@ -97,8 +101,11 @@ export default function Exploration() {
     setAccountOpen(false);
     setJiraEnabled(false);
     setJira(noJira);
+    setReviewStrategy(false);
+    setUseMemory(false);
     setKnowledgeId("");
     setKnowledgeOpen(false);
+    setQaOptionsOpen(false);
     router.replace("/exploration");
   }
 
@@ -146,7 +153,7 @@ export default function Exploration() {
       setStartError("The login page must be a full URL starting with https://.");
       return;
     }
-    const jiraLabel = jira.label?.trim() ?? "";
+    const jiraLabel = jiraEnabled ? jira.label?.trim() ?? "" : "";
     if (jiraOn && jiraLabel && !/^[A-Za-z0-9_.-]{1,64}$/.test(jiraLabel)) {
       setJiraOpen(true);
       setStartError("Jira labels may contain only letters, digits, dot, dash and underscore (no spaces).");
@@ -161,8 +168,8 @@ export default function Exploration() {
       const credentials = accountUsed
         ? { username: account.username.trim(), password: account.password, ...(account.loginUrl.trim() && { loginUrl: account.loginUrl.trim() }), ...(account.notes.trim() && { notes: account.notes.trim() }) }
         : undefined;
-      const jiraRequest = jiraOn ? { retestKnown: jira.retestKnown, autoFile: jira.autoFile, ...(jiraLabel && { label: jiraLabel }) } : undefined;
-      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest, knowledge?.id);
+      const jiraRequest = jiraOn ? { retestKnown: jiraEnabled && jira.retestKnown, autoFile: jiraEnabled && jira.autoFile, ...(jiraLabel && { label: jiraLabel }), ...(issueKey && { issueKey }) } : undefined;
+      const run = await createRun(`${target}\n\n${message.trim()}`, undefined, files, credentials, jiraRequest, knowledge?.id, reviewStrategy, useMemory);
       setSent(true);
       void refresh();
       router.push(runHref(run.id));
@@ -266,9 +273,12 @@ export default function Exploration() {
                   <Button type="button" variant="ghost" size="sm" aria-expanded={knowledgeOpen} aria-controls="knowledge-run" onClick={() => setKnowledgeOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", knowledgeOpen && "bg-accent text-foreground")}>
                     <BookOpen />Knowledge{knowledge && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="attached" />}<ChevronDown className={cn("transition-transform", knowledgeOpen && "rotate-180")} />
                   </Button>
+                  <Button type="button" variant="ghost" size="sm" aria-expanded={qaOptionsOpen} aria-controls="qa-options" onClick={() => setQaOptionsOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", qaOptionsOpen && "bg-accent text-foreground")}>
+                    <ClipboardCheck />QA options{(reviewStrategy || useMemory) && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="enabled" />}<ChevronDown className={cn("transition-transform", qaOptionsOpen && "rotate-180")} />
+                  </Button>
                   {jiraProject && (
                     <Button type="button" variant="ghost" size="sm" aria-expanded={jiraOpen} aria-controls="jira-run" onClick={() => setJiraOpen((open) => !open)} disabled={starting} className={cn("text-muted-foreground", jiraOpen && "bg-accent text-foreground")}>
-                      <ListChecks />Jira{jiraOn && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="on" />}<ChevronDown className={cn("transition-transform", jiraOpen && "rotate-180")} />
+                      <ListChecks />Jira{issueKey && <span className="max-w-32 truncate">{issueKey}</span>}{jiraOn && <span className="size-1.5 rounded-full bg-emerald-500" aria-label="on" />}<ChevronDown className={cn("transition-transform", jiraOpen && "rotate-180")} />
                     </Button>
                   )}
                   <span className="flex-1" />
@@ -301,6 +311,25 @@ export default function Exploration() {
                     </fieldset>
                   </CollapsibleContent>
                 </Collapsible>
+                <Collapsible open={qaOptionsOpen} onOpenChange={setQaOptionsOpen}>
+                  <CollapsibleContent>
+                    <fieldset id="qa-options" disabled={starting} className="space-y-3 border-t px-4 py-4">
+                      <legend className="sr-only">QA options</legend>
+                      <div className="flex items-start gap-2 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+                        <ClipboardCheck className="mt-px size-4 shrink-0 text-primary" />
+                        <p>Choose optional QA assistance for this run. These controls do not change the requested test scope.</p>
+                      </div>
+                      <label className="flex items-start gap-2 text-sm">
+                        <Checkbox className="mt-0.5" checked={reviewStrategy} onCheckedChange={value => setReviewStrategy(value === true)} />
+                        <span>Review QA strategy before testing<span className="block text-xs text-muted-foreground">After initial browser discovery, pause up to 10 minutes for your answers and approval.</span></span>
+                      </label>
+                      <label className="flex items-start gap-2 text-sm">
+                        <Checkbox className="mt-0.5" checked={useMemory} onCheckedChange={value => setUseMemory(value === true)} />
+                        <span>Use QA memory<span className="block text-xs text-muted-foreground">Sends matching past workflows, verified findings and testing techniques to the planner. Origin and Knowledge base must match; past evidence is never reused.</span></span>
+                      </label>
+                    </fieldset>
+                  </CollapsibleContent>
+                </Collapsible>
                 {jiraProject && (
                   <Collapsible open={jiraOpen} onOpenChange={setJiraOpen}>
                     <CollapsibleContent>
@@ -310,7 +339,12 @@ export default function Exploration() {
                           <ListChecks className="mt-px size-4 shrink-0 text-primary" />
                           <p>Optionally link this run to your Jira project <strong className="text-foreground">{jiraProject}</strong>. Choose whether to verify issues marked fixed, file new findings, or both. Open issues are never retested: findings that match one are linked instead of filed again. Settings defaults apply only after you enable Jira here.</p>
                         </div>
-                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jiraEnabled} onCheckedChange={(checked) => { setJiraEnabled(checked === true); if (checked === true) updateJira({ ...jira, autoFile: runtime?.jira.autoFile === true }); }} /><span>Enable Jira for this run</span></label>
+                        <div className="grid gap-1.5">
+                          <Label htmlFor="jira-ticket">Jira MCP ticket (optional)</Label>
+                          <Input id="jira-ticket" className="max-w-xs" placeholder={`${jiraProject}-123`} maxLength={67} spellCheck={false} value={jira.issueKey ?? ""} onChange={event => updateJira({ ...jira, issueKey: event.target.value })} />
+                          <p className="text-xs text-muted-foreground">Use the ticket’s summary and description as test requirements. They are saved with this run and sent to the model. This alone never writes to Jira. <Link href="/settings?tab=integrations" className="underline">Jira MCP settings</Link></p>
+                        </div>
+                        <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" checked={jiraEnabled} onCheckedChange={(checked) => { setJiraEnabled(checked === true); if (checked === true) updateJira({ ...jira, autoFile: runtime?.jira.autoFile === true }); }} /><span>Enable Jira retesting or filing for this run</span></label>
                         <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.retestKnown} onCheckedChange={(checked) => updateJira({ ...jira, retestKnown: checked === true })} /><span>Verify fixed {jiraProject} issues<span className="block text-xs text-muted-foreground">Re-checks up to 15 most recently updated Done issues to confirm each fix holds. Issues closed as won&apos;t do or duplicate are skipped.</span></span></label>
                         <label className="flex items-start gap-2.5 text-sm"><Checkbox className="mt-0.5" disabled={!jiraEnabled} checked={jira.autoFile} onCheckedChange={(checked) => updateJira({ ...jira, autoFile: checked === true })} /><span>File new findings to Jira when the run ends<span className="block text-xs text-muted-foreground">At most 15 per run, each with steps, expected and actual result, severity and screenshot.</span></span></label>
                         <div className="grid gap-1.5 sm:max-w-xs"><Label htmlFor="jira-label">Label <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="jira-label" placeholder="e.g. brightleaf" maxLength={64} spellCheck={false} value={jira.label ?? ""} onChange={(event) => updateJira({ ...jira, label: event.target.value })} /><span className="text-xs text-muted-foreground">Only issues with this label are considered, and new issues get it, so once they are fixed a later run verifies them.</span></div>

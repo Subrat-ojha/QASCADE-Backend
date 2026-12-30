@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { query } from "./db";
-import { IntegrationError, integrationStore, type StoredIntegration } from "./integrations";
+import { IntegrationError, integrationStore, type IntegrationProvider, type StoredIntegration } from "./integrations";
 import { createSlackService, type SlackEvent } from "./slack";
 import type { Session } from "./types";
 
@@ -23,7 +23,7 @@ function fixture() {
   const store: typeof integrationStore = {
     ...integrationStore,
     get: async <T, U>(ownerId: string) => ownerId === saved?.ownerId ? saved as unknown as StoredIntegration<T, U> : null,
-    save: async <T, U>(ownerId: string, provider: "jira" | "github" | "slack", value: { externalAccountId: string; displayName: string; credentials: T; config: U }, authorizationState?: string) => {
+    save: async <T, U>(ownerId: string, provider: IntegrationProvider, value: { externalAccountId: string; displayName: string; credentials: T; config: U }, authorizationState?: string) => {
       if (authorizationState !== undefined) {
         const state = states.get(authorizationState);
         if (!state?.consumed || state.owner !== ownerId) throw new IntegrationError("The integration authorization was disconnected or changed. Connect again.", 409);
@@ -32,7 +32,7 @@ function fixture() {
       saved = { ...value, ownerId, provider, id: saved?.id ?? "connection-2" } as unknown as StoredIntegration<Credentials, Config>;
       return saved.id;
     },
-    updateConfig: async <T>(ownerId: string, _provider: "jira" | "github" | "slack", config: T, expectedCredentials?: unknown) => {
+    updateConfig: async <T>(ownerId: string, _provider: IntegrationProvider, config: T, expectedCredentials?: unknown) => {
       if (ownerId !== saved?.ownerId) throw new IntegrationError("Connect Slack first.", 409);
       if (expectedCredentials && JSON.stringify(expectedCredentials) !== JSON.stringify(saved.credentials)) throw new IntegrationError("Slack connection changed. Reload and try again.", 409);
       saved.config = config as unknown as Config;

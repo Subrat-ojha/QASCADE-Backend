@@ -1,8 +1,51 @@
 import { randomUUID } from "node:crypto";
 import { chat } from "./llm";
-import type { TestCase, TokenUsage, WorkerSummary } from "./types";
+import { domains, plannerSkills, techniqueNames } from "./qa-skills";
+import type { Session, TestCase, TokenUsage, WorkerSummary } from "./types";
 
-export async function planTests(prompt: string, sessionId: string, signal: AbortSignal, maxWorkers: number, usage?: TokenUsage): Promise<WorkerSummary[]> {
+type PlannedCase = TestCase & { qa: NonNullable<TestCase["qa"]> };
+const priority = ({ qa }: PlannedCase) => qa.impact * qa.likelihood;
+const rating = { type: "integer", enum: [1, 2, 3] };
+const explanation = { type: "string", minLength: 1, maxLength: 500 };
+const notes = { type: "array", maxItems: 8, uniqueItems: true, items: explanation };
+
+export class InvalidPlan extends Error {
+  constructor(readonly reason: string) {
+    super(`Test planning failed: ${reason}. No tests were run.`);
+  }
+}
+
+// Reasons are sent back to the planner. Never include model-generated text.
+function fail(reason: string): never { throw new InvalidPlan(reason); }
+
+function fields(value: unknown, allowed: string[]): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function text(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > explanation.maxLength) fail("expected nonempty QA text of at most 500 characters");
+  return value.trim();
+}
+
+function strategyNotes(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > notes.maxItems) fail("expected up to eight strategy notes");
+  const items = value.map(text);
+  if (new Set(items).size !== items.length) fail("duplicate strategy note");
+  return items;
+}
+
+function parseQa(qa: unknown, validIds: readonly string[]): PlannedCase["qa"] {
+  if (!fields(qa, ["technique", "impact", "likelihood", "risk", "oracle", "requirementIds"]) ||
+      typeof qa.technique !== "string" || !techniqueNames.includes(qa.technique)) fail("invalid QA fields or technique");
+  const { impact, likelihood, requirementIds } = qa;
+  if ((impact !== 1 && impact !== 2 && impact !== 3) || (likelihood !== 1 && likelihood !== 2 && likelihood !== 3)) fail("impact and likelihood must be integers from 1 to 3");
+  if (!Array.isArray(requirementIds) || requirementIds.length > validIds.length ||
+      requirementIds.some((id) => typeof id !== "string" || !validIds.includes(id)) ||
+      new Set(requirementIds).size !== requirementIds.length) fail("unknown or duplicate knowledge requirement ID");
+  return { technique: qa.technique, impact, likelihood, risk: text(qa.risk), oracle: text(qa.oracle), requirementIds };
+}
+
+export async function planTests(prompt: string, sessionId: string, signal: AbortSignal, maxWorkers: number, usage?: TokenUsage, requirementIds: readonly string[] = []): Promise<{ workers: WorkerSummary[]; strategy: NonNullable<Session["strategy"]> }> {
   const limit = Number.isFinite(maxWorkers) ? Math.max(1, Math.min(8, Math.floor(maxWorkers))) : 8;
   const reply = await chat(
     [
@@ -10,7 +53,9 @@ export async function planTests(prompt: string, sessionId: string, signal: Abort
 
 Derive 1 to ${limit} workers from the task's actual breadth, risks and useful independent coverage. This is a cap, not a staffing target or a fixed catalog of personas. Use ONE worker for a narrow task. Add workers only when a meaningful independent scope justifies the browser/account/setup cost and isolation overhead. A broad task may need several workers, but never duplicate assertions just to fill slots. Each worker needs a concise descriptive name, a concrete exclusive scope, and 1 to 16 test cases. In each scope explain the partition's risk coverage and why it belongs together or needs independent isolation; identify boundaries so other workers do not repeat the same work except necessary setup. Do not assign empty or out-of-scope workers. No arbitrary target number of cases or bugs is expected.
 
-The submit_plan payload contains only workers with name, scope and testCases; each case contains only id and title. The application creates worker IDs, statuses and bug counts. Give cases globally unique alphanumeric/underscore/hyphen IDs (1-80 characters) and concise titles stating observable assertions with expected outcomes, not actions alone. Names must be unique after trimming, nonempty and at most 120 characters; scopes must be nonempty and at most 2000 characters; titles must be nonempty and at most 500 characters.
+Submit strategy and workers with name, scope and testCases; each case contains id, title and qa. The application creates worker IDs, statuses and bug counts. Give cases globally unique alphanumeric/underscore/hyphen IDs (1-80 characters) and concise titles stating observable assertions with expected outcomes, not actions alone. Names must be unique after trimming, nonempty and at most 120 characters; scopes must be nonempty and at most 2000 characters; titles must be nonempty and at most 500 characters.
+
+${plannerSkills}
 
 Respect the user's scope and exclusions. Prioritize the requested workflow and its real outcome over incidental navigation/feedback. Plan factual fidelity of generated output, persistence across save/reload, and safe quota/accounting assertions when relevant to the task; these may belong to the same worker, not mandatory separate roles. For document/file workflows, include reading any supplied baseline, uploading a real safe fixture, checking preview factual fidelity, and inspecting the actual download against the supplied source/baseline without inventing facts. Workers have read_fixture, list_downloads and read_download tools; missing fixtures or unreadable output are prerequisites/blockers, not passes. Where relevant, observe persistence using only disposable records owned by that worker. Quota checks must measure that worker's visible starting quota, compare after invalid/rejected input and a minimal valid request, and never intentionally exhaust resources.
 
@@ -27,8 +72,18 @@ Keep mutating accounts independent: each worker uses its own new disposable acco
         parameters: {
           type: "object",
           additionalProperties: false,
-          required: ["workers"],
+          required: ["strategy", "workers"],
           properties: {
+            strategy: {
+              type: "object",
+              additionalProperties: false,
+              required: ["domain", "questions", "exclusions"],
+              properties: {
+                domain: { type: "string", enum: domains },
+                questions: notes,
+                exclusions: notes,
+              },
+            },
             workers: {
               type: "array",
               minItems: 1,
@@ -47,10 +102,26 @@ Keep mutating accounts independent: each worker uses its own new disposable acco
                     items: {
                       type: "object",
                       additionalProperties: false,
-                      required: ["id", "title"],
+                      required: ["id", "title", "qa"],
                       properties: {
                         id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,80}$" },
-                        title: { type: "string", minLength: 1, maxLength: 500 },
+                        title: explanation,
+                        qa: {
+                          type: "object",
+                          additionalProperties: false,
+                          required: ["technique", "impact", "likelihood", "risk", "oracle", "requirementIds"],
+                          properties: {
+                            technique: { type: "string", enum: techniqueNames },
+                            impact: rating,
+                            likelihood: rating,
+                            risk: explanation,
+                            oracle: explanation,
+                            requirementIds: {
+                              type: "array", uniqueItems: true, maxItems: requirementIds.length,
+                              items: { type: "string", ...(requirementIds.length && { enum: requirementIds }) },
+                            },
+                          },
+                        },
                       },
                     },
                   },
@@ -65,30 +136,40 @@ Keep mutating accounts independent: each worker uses its own new disposable acco
     signal,
     usage,
   );
-  function fail(reason: string): never { throw new Error(`Test planning failed: ${reason}. No test results were inferred.`); }
   if (reply.tool_calls?.length !== 1 || reply.tool_calls[0]?.function?.name !== "submit_plan") fail("expected exactly one submit_plan tool call");
   let value: unknown;
   try { value = JSON.parse(reply.tool_calls![0].function.arguments); } catch { fail("planner returned invalid JSON"); }
-  const isObject = (item: unknown): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item);
-  if (!isObject(value) || Object.keys(value).some((key) => key !== "workers") || !Array.isArray(value.workers) || value.workers.length < 1 || value.workers.length > limit) fail(`expected a workers array containing 1 to ${limit} workers`);
-  const workers: WorkerSummary[] = [];
+  if (!fields(value, ["strategy", "workers"])) fail("the plan must be an object containing only strategy and workers");
+  if (!Array.isArray(value.workers)) fail("the plan is missing a valid list of test agents (workers)");
+  if (!value.workers.length) fail("the AI assigned no test agents; at least one is required");
+  if (value.workers.length > limit) fail(`the AI proposed ${value.workers.length} test agents but this run allows at most ${limit} for planned tests`);
+  const strategy = value.strategy;
+  if (!fields(strategy, ["domain", "questions", "exclusions"]) || typeof strategy.domain !== "string" || !domains.includes(strategy.domain)) fail("invalid strategy fields or domain");
+  const workers: (Omit<WorkerSummary, "testCases"> & { testCases: PlannedCase[] })[] = [];
   const names = new Set<string>();
   const caseIds = new Set<string>();
   for (const item of value.workers) {
-    if (!isObject(item) || Object.keys(item).some((key) => key !== "name" && key !== "scope" && key !== "testCases")) fail("each worker must contain only name, scope and testCases");
+    if (!fields(item, ["name", "scope", "testCases"])) fail("each worker must contain only name, scope and testCases");
     if (typeof item.name !== "string" || !item.name.trim() || item.name.length > 120) fail("worker names must be nonempty strings of at most 120 characters");
     const name = item.name.trim();
-    if (names.has(name)) fail(`duplicate worker name "${name}"`);
+    if (names.has(name)) fail("each test agent needs a different name");
     names.add(name);
-    if (typeof item.scope !== "string" || !item.scope.trim() || item.scope.length > 2000) fail(`worker "${name}" needs a nonempty scope of at most 2000 characters`);
-    if (!Array.isArray(item.testCases) || item.testCases.length < 1 || item.testCases.length > 16) fail(`worker "${name}" needs 1 to 16 test cases`);
-    const cases: TestCase[] = [];
+    if (typeof item.scope !== "string" || !item.scope.trim() || item.scope.length > 2000) fail("each agent needs a nonempty scope of at most 2000 characters");
+    if (!Array.isArray(item.testCases) || item.testCases.length < 1 || item.testCases.length > 16) fail("each agent needs 1 to 16 test cases");
+    const cases: PlannedCase[] = [];
     for (const candidate of item.testCases) {
-      if (!isObject(candidate) || Object.keys(candidate).some((key) => key !== "id" && key !== "title") || typeof candidate.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(candidate.id) || caseIds.has(candidate.id) || typeof candidate.title !== "string" || !candidate.title.trim() || candidate.title.length > 500) fail("invalid or globally duplicate test-case ID, invalid title, or unexpected case fields");
+      if (!fields(candidate, ["id", "title", "qa"]) || typeof candidate.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(candidate.id) || caseIds.has(candidate.id) || typeof candidate.title !== "string" || !candidate.title.trim() || candidate.title.length > 500) fail("invalid or globally duplicate test-case ID, invalid title, or unexpected case fields");
       caseIds.add(candidate.id);
-      cases.push({ id: candidate.id, title: candidate.title.trim(), status: "pending" });
+      cases.push({ id: candidate.id, title: candidate.title.trim(), status: "pending", qa: parseQa(candidate.qa, requirementIds) });
     }
+    cases.sort((a, b) => priority(b) - priority(a));
     workers.push({ id: randomUUID().replaceAll("-", ""), name, scope: item.scope.trim(), status: "queued", testCases: cases, bugs: 0 });
   }
-  return workers;
+  // Only the first planned worker can receive the supplied account.
+  const first = workers[0];
+  workers.sort((a, b) => Number(b === first) - Number(a === first) || priority(b.testCases[0]) - priority(a.testCases[0]));
+  return {
+    workers,
+    strategy: { domain: strategy.domain, questions: strategyNotes(strategy.questions), exclusions: strategyNotes(strategy.exclusions) },
+  };
 }

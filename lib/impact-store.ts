@@ -40,8 +40,15 @@ export async function getImpact(ownerId: string, id: string): Promise<ConnectedI
 }
 
 export async function listImpacts(ownerId: string): Promise<ImpactSummary[]> {
-  const result = await query<{ summary: ImpactSummary }>(`select jsonb_build_object('id',id,'repository',repository,'pullNumber',pull_number,'status',status,'title',payload->>'title','createdAt',payload->'createdAt','headRunId',payload->>'headRunId','baseRunId',payload->>'baseRunId') as summary from qa_change_impacts where owner_id = $1 order by created_at desc limit 20`, [ownerId]);
-  return result.rows.map((row) => row.summary);
+  const result = await query<{ summary: Omit<ImpactSummary, "origins">; urls: (string | null)[] }>(
+    `select jsonb_build_object('id',id,'repository',repository,'pullNumber',pull_number,'status',status,
+            'title',payload->>'title','createdAt',payload->'createdAt','headRunId',payload->>'headRunId','baseRunId',payload->>'baseRunId') as summary,
+            array[payload->>'applicationOrigin',payload->>'headUrl',payload->>'baseUrl'] as urls
+       from qa_change_impacts where owner_id = $1 order by created_at desc limit 20`, [ownerId]);
+  return result.rows.map(({ summary, urls }) => ({
+    ...summary,
+    origins: [...new Set(urls.flatMap(url => url && URL.canParse(url) && /^https?:\/\//i.test(url) ? [new URL(url).origin] : []))],
+  }));
 }
 
 /** A durable claim prevents duplicate launches even across web instances. */

@@ -15,6 +15,8 @@ const FALLBACK_OWNER = process.env.LOCAL_OWNER_ID || "local";
 type Running = { session: Session; abort: AbortController; frame?: Buffer };
 type SessionRow = { payload: Session; status: SessionStatus; owner_id: string };
 type SessionListRow = {
+  suite_run: Session["suiteRun"] | null;
+  discovery_id: string | null;
   id: string;
   prompt: string;
   status: SessionStatus;
@@ -185,31 +187,39 @@ export async function getOwnedSession(id: string, ownerId: string): Promise<Sess
   return result.rows[0] ? hydrate(result.rows[0]) : null;
 }
 
-/** Tokens used by an owned run and all of its workers, or undefined for runs from before usage tracking. */
-export async function getRunUsage(id: string, ownerId: string): Promise<TokenUsage | undefined> {
-  if (!/^[a-z0-9]+$/.test(id)) return undefined;
-  const result = await query<{ tokens_in: string | number; tokens_out: string | number; llm_calls: string | number }>(
+/** Read actual child sessions alongside usage, including runs with no token reports. */
+export async function getRunDetails(id: string, ownerId: string): Promise<{ runUsage?: TokenUsage; childIds: string[] }> {
+  if (!/^[a-z0-9]+$/.test(id)) return { childIds: [] };
+  const result = await query<{ tokens_in: string | number; tokens_out: string | number; llm_calls: string | number; child_ids: string[] }>(
     `select s.tokens_in + coalesce(sum(c.tokens_in), 0) as tokens_in,
             s.tokens_out + coalesce(sum(c.tokens_out), 0) as tokens_out,
-            s.llm_calls + coalesce(sum(c.llm_calls), 0) as llm_calls
+            s.llm_calls + coalesce(sum(c.llm_calls), 0) as llm_calls,
+            array_remove(array_agg(c.id), null) as child_ids
        from qa_sessions s
-       left join qa_sessions c on c.parent_id = s.id
+       left join qa_sessions c on c.parent_id = s.id and c.owner_id = s.owner_id
       where s.id = $1 and s.owner_id = $2
       group by s.id`,
     [id, ownerId],
   );
   const row = result.rows[0];
   const calls = Number(row?.llm_calls) || 0;
-  return row && calls ? { input: Number(row.tokens_in) || 0, output: Number(row.tokens_out) || 0, calls } : undefined;
+  const runUsage = row && calls ? { input: Number(row.tokens_in) || 0, output: Number(row.tokens_out) || 0, calls } : undefined;
+  return { runUsage, childIds: row?.child_ids ?? [] };
 }
 
 export async function listSessions(ownerId: string): Promise<SessionSummary[]> {
   const result = await query<SessionListRow>(
     `select s.id, s.prompt, s.status, s.created_at, s.bugs_count, s.worker_count, s.active_workers, s.last_event_at, s.case_counts,
+            regression.suite_run, discovery.id as discovery_id,
             s.tokens_in + coalesce(c.tokens_in, 0) as tokens_in,
             s.tokens_out + coalesce(c.tokens_out, 0) as tokens_out,
             s.llm_calls + coalesce(c.llm_calls, 0) as llm_calls
        from qa_sessions s
+       left join qa_scenario_discoveries discovery on discovery.session_id = s.id and discovery.owner_id = s.owner_id
+       left join (
+         select id, payload->'suiteRun' as suite_run from qa_sessions
+          where owner_id = $1 and parent_id is null and payload ? 'suiteRun'
+       ) regression on regression.id = s.id
        left join lateral (
          select sum(tokens_in) as tokens_in, sum(tokens_out) as tokens_out, sum(llm_calls) as llm_calls
            from qa_sessions
@@ -229,6 +239,8 @@ export async function listSessions(ownerId: string): Promise<SessionSummary[]> {
       status: row.status,
       createdAt: row.created_at.getTime(),
       bugs: row.bugs_count,
+      suiteRun: row.suite_run ?? undefined,
+      scenarioDiscoveryId: row.discovery_id ?? undefined,
       workerCount: row.worker_count,
       activeWorkers: row.active_workers,
       lastEventAt: (row.last_event_at ?? row.created_at).getTime(),

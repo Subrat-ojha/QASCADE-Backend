@@ -147,7 +147,7 @@ export function aggregateSuiteResult(execution: SuiteExecution, session: Session
       : statuses.length ? "inconclusive" : "not_recorded";
     return { id: definition.id, title: definition.title, status,
       notes: observations.flatMap(({ item }) => item.notes ? [item.notes] : []),
-      evidence: observations.map(({ worker, item }) => ({ sessionId: session!.id, workerId: worker.id, caseId: item.id, bugIds: item.bugIds ?? [] })),
+      evidence: observations.map(({ worker, item }) => ({ sessionId: session!.id, workerId: worker.id, caseId: item.id, bugIds: item.bugIds ?? [], visualCheckpoint: item.visualCheckpoint })),
     };
   });
   const passed = cases.filter((item) => item.status === "passed").length;
@@ -168,5 +168,5 @@ export function suitePrompt(execution: SuiteExecution): string {
   const definitions = execution.snapshot.cases.map(({ id, title, preconditions, steps, expectedResult }) => ({ id, title, preconditions, steps, expectedResult }));
   const contract = JSON.stringify({ name: execution.snapshot.name, scope: execution.snapshot.description, definitions });
   if (contract.length > 100_000) throw new SuiteError("The selected assertion context exceeds 100,000 characters. Select a smaller subset; no assertions were truncated.");
-  return `${execution.targetUrl}\nExecute only this approved regression contract. Preserve the exact case IDs, setup, ordered actions and expected outcomes. Do not replan, rewrite, add, or replace tests. Record fresh observed outcomes using the exact IDs; unavailable prerequisites are blocked, never passed. Never perform purchases, destructive actions, credential changes or unauthorized mutations. Historical source observations are deliberately not supplied: they are not evidence for this execution.\nReviewed suite contract (JSON):\n${contract}`;
+  return `${execution.targetUrl}\nExecute only this approved regression contract. Preserve the exact case IDs, setup, ordered actions and expected outcomes. Do not replan, rewrite, add, or replace tests. Record fresh observed outcomes using the exact IDs; unavailable prerequisites are blocked, never passed. Record each pass or failure individually while its final state is visible and stable, before navigating away: record_test captures the viewport for visual regression. Never perform purchases, destructive actions, credential changes or unauthorized mutations. Historical source observations are deliberately not supplied: they are not evidence for this execution.\nReviewed suite contract (JSON):\n${contract}`;
 }
